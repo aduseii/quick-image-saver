@@ -63,6 +63,7 @@
     done: '<svg class="i i-done" viewBox="0 0 24 24" aria-hidden="true"><path d="m5.5 12.5 4 4 9-9.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     error: '<svg class="i i-error" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
     info: '<svg class="i i-info" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="6.5" r="1.7" fill="currentColor"/></svg>',
+    storyvid: '<svg class="i i-storyvid" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.4" cy="7.9" r="1.5" fill="currentColor"/><path d="M11.2 7.9h4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M10.2 11.6v5.3l4.6-2.65z" fill="currentColor"/></svg>',
     camera: '<svg class="i i-camera" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8.2c0-.9.7-1.6 1.6-1.6h2.2l1.4-2h4.6l1.4 2h2.2c.9 0 1.6.7 1.6 1.6v9.2c0 .9-.7 1.6-1.6 1.6H6.1c-.9 0-1.6-.7-1.6-1.6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12.6" r="3.3" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
   };
 
@@ -99,8 +100,9 @@
       .btn[data-state="done"] { background: #16a34a; }
       .btn[data-state="error"] { background: #dc2626; }
       .i { width: 18px; height: 18px; display: none; }
-      .btn[data-state="idle"]:not(.cam) .i-save,
+      .btn[data-state="idle"]:not(.cam):not(.vid) .i-save,
       .btn.cam[data-state="idle"] .i-camera,
+      .btn.vid[data-state="idle"] .i-storyvid,
       .btn[data-state="busy"] .i-busy,
       .btn[data-state="done"] .i-done,
       .btn[data-state="error"] .i-error { display: block; }
@@ -135,10 +137,14 @@
     <button class="btn cam" type="button" data-state="idle" title="Screenshot this story with the username  (or Alt + Shift + D)" aria-label="Screenshot this story">
       ${ICONS.camera}${ICONS.busy}${ICONS.done}${ICONS.error}
     </button>
+    <button class="btn vid" type="button" data-state="idle" title="Save this story video with the username on it  (or Alt + Shift + V)" aria-label="Save story video with the username">
+      ${ICONS.storyvid}${ICONS.busy}${ICONS.done}${ICONS.error}
+    </button>
     <div class="toast" role="status" aria-live="polite"><span class="dot"></span><span class="msg"></span></div>
   `;
-  const btn = shadow.querySelector('.btn:not(.cam)');
+  const btn = shadow.querySelector('.btn:not(.cam):not(.vid)');
   const camBtn = shadow.querySelector('.btn.cam');
+  const vidBtn = shadow.querySelector('.btn.vid');
   const toastEl = shadow.querySelector('.toast');
   const toastDot = shadow.querySelector('.dot');
   const toastMsg = shadow.querySelector('.msg');
@@ -422,8 +428,9 @@
 
   // The story screenshot button sits right next to the save button:
   // to its left when they're above the picture, otherwise below it (above it in a bottom corner).
-  function camSpot(spot) {
-    const step = BTN + 6;
+  // The story video button comes next in the same row/column.
+  function camSpot(spot, nth) {
+    const step = (BTN + 6) * (nth || 1);
     if (spot.where === 'above') return { top: spot.top, left: Math.max(EDGE, spot.left - step) };
     if (String(spot.where).startsWith('bottom')) return { top: spot.top - step, left: spot.left };
     const below = spot.top + step;
@@ -442,9 +449,16 @@
     const story = isActiveStory(current);
     camBtn.classList.toggle('show', story);
     if (story) {
-      const c = camSpot(spot);
+      const c = camSpot(spot, 1);
       camBtn.style.top = `${Math.round(c.top)}px`;
       camBtn.style.left = `${Math.round(c.left)}px`;
+    }
+    const storyVid = story && current.kind === 'video';
+    vidBtn.classList.toggle('show', storyVid);
+    if (storyVid) {
+      const c = camSpot(spot, 2);
+      vidBtn.style.top = `${Math.round(c.top)}px`;
+      vidBtn.style.left = `${Math.round(c.left)}px`;
     }
   }
 
@@ -457,7 +471,7 @@
       const b = el.getBoundingClientRect();
       return x >= b.left - m && x <= b.right + m && y >= b.top - m && y <= b.bottom + m;
     };
-    return near(btn) || (camBtn.classList.contains('show') && near(camBtn));
+    return near(btn) || (camBtn.classList.contains('show') && near(camBtn)) || (vidBtn.classList.contains('show') && near(vidBtn));
   }
 
   function show(found) {
@@ -483,6 +497,7 @@
       hideTimer = 0;
       btn.classList.remove('show');
       camBtn.classList.remove('show');
+      vidBtn.classList.remove('show');
       current = null;
       return;
     }
@@ -491,6 +506,7 @@
       hideTimer = 0;
       btn.classList.remove('show');
       camBtn.classList.remove('show');
+      vidBtn.classList.remove('show');
       current = null;
     }, 140);
   }
@@ -544,6 +560,13 @@
     e.preventDefault();
     e.stopPropagation();
     if (current) storyShot(current.el);
+  });
+  on(vidBtn, 'mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  on(vidBtn, 'pointerdown', (e) => e.stopPropagation());
+  on(vidBtn, 'click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (current) storyVideo(current.el);
   });
 
   // ---------- Alt + click ----------
@@ -769,7 +792,7 @@
     rect.top = Math.max(0, rect.top);
     rect.right = Math.min(innerWidth, rect.right);
     rect.bottom = Math.min(innerHeight, rect.bottom);
-    return { el, rect, user };
+    return { el, rect, user, header };
   }
 
   // Hide Instagram's "Reply to…" bar (and the like/share icons next to it) if it sits inside the frame.
@@ -851,6 +874,164 @@
     }
   }
 
+  // ---------- Instagram story video with the username ----------
+  // Saves the story's video (sharpest copy) with Instagram's header drawn on
+  // every frame: profile picture, username and time, measured from the page so
+  // it sits where Instagram shows it.
+
+  // The part of the element the video picture really covers (object-fit), in CSS pixels.
+  function videoBox(v) {
+    const r = v.getBoundingClientRect();
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (!vw || !vh) return { left: r.left, top: r.top, width: r.width, height: r.height };
+    const fit = getComputedStyle(v).objectFit;
+    const s = fit === 'cover' ? Math.max(r.width / vw, r.height / vh)
+      : fit === 'fill' ? r.width / vw
+      : Math.min(r.width / vw, r.height / vh);
+    return { left: r.left + (r.width - vw * s) / 2, top: r.top + (r.height - vh * s) / 2, width: vw * s, height: vh * s };
+  }
+
+  function seenOpacity(el, stop) {
+    let o = 1;
+    for (let a = el, i = 0; a && a !== stop && i < 8; a = a.parentElement, i++) o *= parseFloat(getComputedStyle(a).opacity) || 1;
+    return o;
+  }
+
+  function colorWithOpacity(color, o) {
+    const m = /rgba?\(([^)]+)\)/.exec(color || '');
+    if (!m) return `rgba(255,255,255,${(0.7 * o).toFixed(3)})`;
+    const p = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat);
+    const a = (p.length > 3 ? p[3] : 1) * o;
+    return `rgba(${p[0] | 0},${p[1] | 0},${p[2] | 0},${a.toFixed(3)})`;
+  }
+
+  function headerSpec(media) {
+    const frame = storyFrame(media);
+    const box = videoBox(media);
+    const fr = frame.rect;
+    const spec = { frameW: box.width, user: frame.user || '', timeText: '' };
+    const rel = (r) => ({ x: r.left - box.left, y: r.top - box.top });
+    let rowCy = null;
+    const link = frame.header;
+    if (link && spec.user) {
+      const named = [link, ...link.querySelectorAll('*')].filter((e) => (e.textContent || '').trim() === spec.user);
+      const nameEl = named[named.length - 1] || link;
+      const nr = nameEl.getBoundingClientRect();
+      if (nr.width && nr.height) {
+        const cs = getComputedStyle(nameEl);
+        rowCy = nr.top + nr.height / 2;
+        spec.name = {
+          x: rel(nr).x,
+          cy: rowCy - box.top,
+          size: parseFloat(cs.fontSize) || 14,
+          weight: cs.fontWeight || 600,
+          family: cs.fontFamily || ''
+        };
+      }
+    }
+    const nearRow = (r) => (rowCy == null ? r.top >= fr.top - 4 && r.bottom <= fr.top + 130 : Math.abs(r.top + r.height / 2 - rowCy) < 26);
+
+    // Profile picture: a small round-ish image on the header row, left of the name.
+    let best = null;
+    for (const img of document.querySelectorAll('img')) {
+      const r = img.getBoundingClientRect();
+      if (r.width < 14 || r.width > 72 || Math.abs(r.width - r.height) > 4) continue;
+      if (r.left < fr.left - 2 || r.right > fr.right + 2 || !nearRow(r)) continue;
+      if (spec.name && r.left > spec.name.x + box.left) continue;
+      const src = img.currentSrc || img.src || '';
+      if (!/^https:/.test(src)) continue;
+      const d = Math.abs(r.left - fr.left);
+      if (!best || d < best.d) best = { img, r, d, src };
+    }
+    if (best) {
+      const p = rel(best.r);
+      spec.avatar = { x: p.x, y: p.y, size: (best.r.width + best.r.height) / 2 };
+      spec.avatarUrl = best.src;
+      if (rowCy == null) rowCy = best.r.top + best.r.height / 2;
+    }
+
+    // Time ("5h"): a <time> element on the same row.
+    for (const t of document.querySelectorAll('time')) {
+      const r = t.getBoundingClientRect();
+      if (!r.width || r.left < fr.left - 2 || r.right > fr.right + 2 || !nearRow(r)) continue;
+      const text = (t.textContent || '').trim();
+      if (!text || text.length > 24) continue;
+      const cs = getComputedStyle(t);
+      spec.timeText = text;
+      spec.time = {
+        x: r.left - box.left,
+        cy: r.top + r.height / 2 - box.top,
+        size: parseFloat(cs.fontSize) || 14,
+        weight: cs.fontWeight || 400,
+        family: cs.fontFamily || '',
+        color: colorWithOpacity(cs.color, seenOpacity(t, frame.el))
+      };
+      break;
+    }
+
+    // Header sitting above the picture (not on it): move it onto the picture's top edge.
+    const tops = [spec.avatar && spec.avatar.y, spec.name && spec.name.cy - spec.name.size / 2, spec.time && spec.time.cy - spec.time.size / 2]
+      .filter((v) => typeof v === 'number');
+    const minTop = tops.length ? Math.min(...tops) : 0;
+    if (minTop < 6) {
+      const shift = 16 - minTop;
+      if (spec.avatar) spec.avatar.y += shift;
+      if (spec.name) spec.name.cy += shift;
+      if (spec.time) spec.time.cy += shift;
+    }
+    return spec;
+  }
+
+  let vidBusy = false;
+  let vidToastTimer = 0;
+  function setVidState(state) {
+    vidBtn.dataset.state = state;
+    if (state === 'done' || state === 'error') setTimeout(() => { vidBtn.dataset.state = 'idle'; }, 1400);
+  }
+
+  function storyVideoProgress(pct) {
+    if (!vidBusy) return;
+    clearTimeout(vidToastTimer);
+    toast(`Adding the username to the video… <b>${Math.max(0, Math.min(100, pct | 0))}%</b>`, false, 'wait');
+  }
+
+  async function storyVideo(media) {
+    if (vidBusy) { toast('Still working on the last story video…', false, 'info'); return; }
+    if (!alive()) { toast('Quick Image Saver was updated — <b>refresh this page</b> to keep saving.', true); return; }
+    if (!onStoryPage()) { toast('Open an Instagram story to save it with the username.', true); return; }
+    media = media || activeStoryMedia();
+    if (!media) { toast('Couldn’t find the story on screen — try again once it has loaded.', true); return; }
+    if (media.tagName !== 'VIDEO') {
+      toast('This story is a photo — use the <b>camera</b> button to save it with the username.', false, 'info');
+      return;
+    }
+    vidBusy = true;
+    if (vidBtn.classList.contains('show')) setVidState('busy');
+    vidToastTimer = setTimeout(() => toast('Getting the story video…', false, 'wait'), 300);
+    try {
+      const overlay = headerSpec(media);
+      const req = await videoRequest(media);
+      const path = storyPath();
+      const name = req.name || `${overlay.user || 'instagram'}_story_${path.pk || stamp()}`;
+      const res = await chrome.runtime.sendMessage({
+        type: 'story-video', video: req.video || null, candidates: req.candidates, name, overlay, pageUrl: location.href
+      });
+      clearTimeout(vidToastTimer);
+      if (!res || !res.ok) throw new Error((res && res.error) || 'Couldn’t save the story video');
+      if (vidBtn.classList.contains('show')) setVidState('done');
+      toast(`Saved <b>${esc(res.filename)}</b>${res.quality ? ` · ${esc(res.quality)}` : ''}`);
+    } catch (err) {
+      clearTimeout(vidToastTimer);
+      if (vidBtn.classList.contains('show')) setVidState('error');
+      const msg = /context invalidated/i.test(String(err && err.message))
+        ? 'Quick Image Saver was updated — <b>refresh this page</b> to keep saving.'
+        : esc((err && err.message) || 'Couldn’t save the story video');
+      toast(msg, true);
+    } finally {
+      vidBusy = false;
+    }
+  }
+
   // ---------- "save all on page" (popup) ----------
   function collectAll() {
     const items = [];
@@ -875,6 +1056,17 @@
     if (msg.type === 'collect-all') {
       if (window.top !== window) return false;
       sendResponse({ items: collectAll() });
+      return false;
+    }
+    if (msg.type === 'story-video-request') {
+      if (window.top !== window) return false;
+      storyVideo(null);
+      sendResponse({ handled: true });
+      return false;
+    }
+    if (msg.type === 'story-video-progress') {
+      if (window.top !== window) return false;
+      storyVideoProgress(msg.pct);
       return false;
     }
     if (msg.type === 'story-shot-request') {

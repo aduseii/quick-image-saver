@@ -73,6 +73,7 @@ async function loadShortcut() {
   const find = (name) => (cmds.find((c) => c.name === name) || {}).shortcut;
   showKeys($('shortcut'), find('save-hovered'), 'Keyboard shortcut (not set)');
   showKeys($('storyShortcut'), find('screenshot-story'), 'a keyboard shortcut (set one with Change)');
+  showKeys($('storyVideoShortcut'), find('story-video-username'), 'a keyboard shortcut (set one with Change)');
 }
 $('changeShortcut').addEventListener('click', () => {
   chrome.tabs.create({ url: 'chrome://extensions/shortcuts' });

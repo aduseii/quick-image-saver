@@ -250,7 +250,7 @@ async function ensureOffscreen() {
     creatingOffscreen = chrome.offscreen.createDocument({
       url: OFFSCREEN_URL,
       reasons: ['BLOBS'],
-      justification: 'Keep original GIF bytes, and join Instagram video and sound into one file'
+      justification: 'Keep original GIF bytes, join Instagram video and sound into one file, and add the username to story videos'
     }).finally(() => { creatingOffscreen = null; });
   }
   await creatingOffscreen;
@@ -348,6 +348,40 @@ async function handleStoryShot(msg, sender) {
     bumpCount(1);
     return { ok: true, filename: file, size: `${cut.w}×${cut.h}` };
   } finally {
+    saveJobs--;
+    scheduleOffscreenClose();
+  }
+}
+
+// ---------- Instagram story video with the username ----------
+// The offscreen page re-makes the video with Instagram's header on every frame.
+const storyJobs = new Map(); // job id -> tab id, for progress messages
+let storyJobSeq = 0;
+
+async function handleStoryVideo(msg, sender) {
+  const tab = sender.tab;
+  const v = msg.video || {};
+  const direct = Array.isArray(msg.candidates) && msg.candidates[0] ? msg.candidates[0].url : '';
+  const progressive = { url: v.url || direct || '', w: v.w || 0, h: v.h || 0 };
+  if (!progressive.url && !v.dash) return { ok: false, error: 'Couldn’t find this story’s video file' };
+  const job = `${Date.now()}-${++storyJobSeq}`;
+  if (tab && tab.id != null) storyJobs.set(job, tab.id);
+  saveJobs++;
+  try {
+    await ensureOffscreen();
+    const res = await chrome.runtime.sendMessage({
+      target: 'qis-offscreen', type: 'story-video', job, progressive, dash: v.dash || '', overlay: msg.overlay || {}
+    });
+    if (!res || !res.url) return { ok: false, error: (res && res.error) || 'Couldn’t add the username to this video' };
+    const settings = await getSettings();
+    const file = `${cleanSegment(msg.name || '', 120) || 'instagram_story'}_username.mp4`;
+    const folder = folderFor(settings, msg.pageUrl || (tab && tab.url) || '');
+    const id = await download(res.url, folder ? `${folder}/${file}` : file, 'video');
+    pendingBlobs.set(id, res.url);
+    bumpCount(1);
+    return { ok: true, filename: file, quality: qualityLabel(res.w, res.h), hasAudio: res.hasAudio };
+  } finally {
+    storyJobs.delete(job);
     saveJobs--;
     scheduleOffscreenClose();
   }
@@ -563,6 +597,15 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     handleSaveMany(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
+  if (msg.type === 'story-video') {
+    handleStoryVideo(msg, sender).then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
+  if (msg.type === 'story-video-progress') {
+    const tabId = storyJobs.get(msg.job);
+    if (tabId != null) chrome.tabs.sendMessage(tabId, { type: 'story-video-progress', pct: msg.pct }, { frameId: 0 }).catch(() => {});
+    return false;
+  }
   if (msg.type === 'story-shot') {
     handleStoryShot(msg, sender).then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
     return true;
@@ -572,10 +615,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---------- keyboard shortcuts ----------
 chrome.commands.onCommand.addListener(async (command, tab) => {
-  if (command !== 'save-hovered' && command !== 'screenshot-story') return;
+  if (command !== 'save-hovered' && command !== 'screenshot-story' && command !== 'story-video-username') return;
   if (!tab) [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || tab.id == null) return;
   if (command === 'save-hovered') chrome.tabs.sendMessage(tab.id, { type: 'save-hovered' }).catch(() => {});
+  else if (command === 'story-video-username') chrome.tabs.sendMessage(tab.id, { type: 'story-video-request' }, { frameId: 0 }).catch(() => {});
   else chrome.tabs.sendMessage(tab.id, { type: 'story-shot-request' }, { frameId: 0 }).catch(() => {});
 });
 

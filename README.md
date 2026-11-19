@@ -41,6 +41,7 @@ Version 1.3 gives the extension a fixed ID so the updater can find it, so it's i
 | **Alt + click** | Hold `Alt` and click any image, GIF or video. Works even when it's a link, and won't pause Instagram videos. |
 | **Keyboard** | Point at an image, GIF or video and press `Alt + Shift + S`. |
 | **Instagram story screenshot** | On a story, click the camera next to the save arrow, or press `Alt + Shift + D`. See below. |
+| **Instagram story video with username** | On a video story, click the story-video button (next to the camera), or press `Alt + Shift + V`. See below. |
 | **Whole page** | Click the toolbar icon, then **Save all images on this page** (skips icons and tiny images). |
 
 Files go to `Downloads\Saved Images` by default. You can change the folder name in the popup, or turn on **A folder for each website** to sort them automatically.
@@ -58,6 +59,20 @@ Left out: the "Reply to…" bar at the bottom and Quick Image Saver's own button
 The screenshot is as sharp as the story is on your screen: a bigger browser window gives a bigger picture. To catch a video at a particular moment, pause the story first (Instagram's pause button, or click and hold the story).
 
 To save the original photo or video without Instagram's header, use the save arrow as usual.
+
+## Instagram story videos with the username
+
+On a video story, a third button appears next to the camera (a little story with a play sign), or press `Alt + Shift + V`. It saves the **whole video**, with sound, with Instagram's header on every frame:
+
+- the poster's profile picture, **username** and how long ago it was posted
+- Instagram's soft dark shade at the top so the name stays readable on bright videos
+- the same size and position as Instagram shows it, measured from the page
+
+It starts from the sharpest copy Instagram has (often 1080p). The header has to become part of every frame, so the picture is made again inside your browser as H.264 at a high bitrate; the sound is copied exactly. A 15-second story takes a few seconds; the message at the bottom shows the progress. Files are named like `chef_ama_story_3333…_username.mp4` and play and edit anywhere (Canva, CapCut, Windows).
+
+Text and stickers the poster put on the video are part of the video itself, so they're kept too. Interactive stickers Instagram draws on top (polls, question boxes) aren't in the file.
+
+For a photo story, use the camera button. To save the video without the header, use the save arrow as usual.
 
 ## Instagram videos
 
@@ -118,7 +133,8 @@ manifest.json      extension definition
 src/resolve.js     finds the highest-quality URL for an image or GIF
 src/content.js     hover button, Alt+click, shortcut, toast messages
 src/ig-main.js     Instagram helper: finds the video file for a post/reel/story
-src/mp4mux.js      joins separate picture + sound streams into one MP4 (lossless)
+src/mp4mux.js      reads and writes MP4 files; joins separate picture + sound streams (lossless)
+src/storyburn.js   puts the story header (picture, username, time) on every frame of a video
 offscreen/         hidden helper page that picks the sharpest copy and joins it
 src/background.js  checks candidates, downloads, checks for updates
 popup/             toolbar popup (settings, save all, updates)

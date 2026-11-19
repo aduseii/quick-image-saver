@@ -9,6 +9,7 @@
  * file structure around the frames (the index tables) is rewritten.
  *
  *   QISMux.remux([videoBytes, audioBytes]) -> { blob, tracks }
+ *   QISMux.parseFile(bytes) -> tracks of an ordinary MP4;  QISMux.build(tracks) -> { blob, tracks }
  */
 (function (root) {
   'use strict';
@@ -41,6 +42,27 @@
   const findAll = (list, type) => list.filter((b) => b.type === type);
   const u64 = (f, p) => Number(f.dv.getBigUint64(p));
   const rawBox = (f, b) => f.u8.subarray(b.start, b.end);
+
+  function readEdits(f, tk) {
+    const u8 = f.u8;
+    const edts = find(tk, 'edts');
+    const elst = edts && find(kids(f, edts), 'elst');
+    if (!elst) return null;
+    const v = u8[elst.data];
+    const n = f.dv.getUint32(elst.data + 4);
+    const edits = [];
+    let p = elst.data + 8;
+    for (let i = 0; i < n && p < elst.end; i++) {
+      if (v === 1) {
+        edits.push({ dur: u64(f, p), time: Number(f.dv.getBigInt64(p + 8)), rate: f.dv.getInt16(p + 16), frac: f.dv.getInt16(p + 18) });
+        p += 20;
+      } else {
+        edits.push({ dur: f.dv.getUint32(p), time: f.dv.getInt32(p + 4), rate: f.dv.getInt16(p + 8), frac: f.dv.getInt16(p + 10) });
+        p += 12;
+      }
+    }
+    return edits;
+  }
 
   function parseTrack(input) {
     const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
@@ -82,24 +104,7 @@
     if (stszIn && f.dv.getUint32(stszIn.data + 8) > 0) throw new Error('Not a split (fragmented) stream');
     if (!timescale) throw new Error('Track has no timescale');
 
-    let edits = null;
-    const edts = find(tk, 'edts');
-    const elst = edts && find(kids(f, edts), 'elst');
-    if (elst) {
-      const v = u8[elst.data];
-      const n = f.dv.getUint32(elst.data + 4);
-      edits = [];
-      let p = elst.data + 8;
-      for (let i = 0; i < n && p < elst.end; i++) {
-        if (v === 1) {
-          edits.push({ dur: u64(f, p), time: Number(f.dv.getBigInt64(p + 8)), rate: f.dv.getInt16(p + 16), frac: f.dv.getInt16(p + 18) });
-          p += 20;
-        } else {
-          edits.push({ dur: f.dv.getUint32(p), time: f.dv.getInt32(p + 4), rate: f.dv.getInt16(p + 8), frac: f.dv.getInt16(p + 10) });
-          p += 12;
-        }
-      }
-    }
+    const edits = readEdits(f, tk);
 
     const trex = { dur: 0, size: 0, flags: 0 };
     const mvex = find(mk, 'mvex');
@@ -172,6 +177,115 @@
       minfOther: mi.filter((b) => b.type !== 'stbl').map((b) => rawBox(f, b)),
       samples, chunks, mediaDuration
     };
+  }
+
+  // An ordinary (not split) MP4, like Instagram's single-file copies: every track in it.
+  function parseFile(input) {
+    const u8 = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const f = { u8, dv: new DataView(u8.buffer, u8.byteOffset, u8.byteLength) };
+    const top = readBoxes(f, 0, u8.length);
+    if (find(top, 'moof')) return [parseTrack(u8)];
+    const moov = find(top, 'moov');
+    if (!moov) throw new Error('File has no header (moov)');
+    const mk = kids(f, moov);
+    const mvhd = find(mk, 'mvhd');
+    const movieTimescale = mvhd ? f.dv.getUint32(mvhd.data + (u8[mvhd.data] === 1 ? 20 : 12)) || 1000 : 1000;
+    const out = [];
+    for (const trak of findAll(mk, 'trak')) {
+      const tk = kids(f, trak);
+      const tkhd = find(tk, 'tkhd');
+      const mdia = find(tk, 'mdia');
+      if (!tkhd || !mdia) continue;
+      const md = kids(f, mdia);
+      const mdhd = find(md, 'mdhd');
+      const hdlr = find(md, 'hdlr');
+      const minf = find(md, 'minf');
+      if (!mdhd || !hdlr || !minf) continue;
+      const mv = u8[mdhd.data];
+      const timescale = f.dv.getUint32(mdhd.data + (mv === 1 ? 20 : 12));
+      const handler = fourcc(u8, hdlr.data + 8);
+      if (!timescale || (handler !== 'vide' && handler !== 'soun')) continue;
+      const mi = kids(f, minf);
+      const stbl = find(mi, 'stbl');
+      if (!stbl) continue;
+      const sb = kids(f, stbl);
+      const stsd = find(sb, 'stsd');
+      const sttsB = find(sb, 'stts');
+      const stszB = find(sb, 'stsz');
+      const stscB = find(sb, 'stsc');
+      const stcoB = find(sb, 'stco') || find(sb, 'co64');
+      if (!stsd || !sttsB || !stszB || !stscB || !stcoB) continue;
+      const d = f.dv;
+
+      const n = d.getUint32(stszB.data + 8);
+      const fixed = d.getUint32(stszB.data + 4);
+      const sizes = (i) => (fixed || d.getUint32(stszB.data + 12 + i * 4));
+      const long = stcoB.type === 'co64';
+      const nChunks = d.getUint32(stcoB.data + 4);
+      const chunkOff = (i) => (long ? u64(f, stcoB.data + 8 + i * 8) : d.getUint32(stcoB.data + 8 + i * 4));
+      const stsc = [];
+      for (let i = 0, c = d.getUint32(stscB.data + 4); i < c; i++) {
+        const p = stscB.data + 8 + i * 12;
+        stsc.push({ first: d.getUint32(p), per: d.getUint32(p + 4) });
+      }
+      const durs = [];
+      for (let i = 0, c = d.getUint32(sttsB.data + 4); i < c; i++) {
+        const p = sttsB.data + 8 + i * 8;
+        for (let k = d.getUint32(p), v = d.getUint32(p + 4); k > 0; k--) durs.push(v);
+      }
+      const cttsB = find(sb, 'ctts');
+      const ctos = [];
+      if (cttsB) {
+        const signed = u8[cttsB.data] === 1;
+        for (let i = 0, c = d.getUint32(cttsB.data + 4); i < c; i++) {
+          const p = cttsB.data + 8 + i * 8;
+          const v = signed ? d.getInt32(p + 4) : d.getUint32(p + 4);
+          for (let k = d.getUint32(p); k > 0; k--) ctos.push(v);
+        }
+      }
+      const stssB = find(sb, 'stss');
+      let syncSet = null;
+      if (stssB) {
+        syncSet = new Set();
+        for (let i = 0, c = d.getUint32(stssB.data + 4); i < c; i++) syncSet.add(d.getUint32(stssB.data + 8 + i * 4));
+      }
+
+      const samples = [];
+      const chunks = [];
+      let dts = 0;
+      let e = 0;
+      for (let c = 0; c < nChunks && samples.length < n; c++) {
+        while (e + 1 < stsc.length && stsc[e + 1].first <= c + 1) e++;
+        const per = stsc[e] ? stsc[e].per : 0;
+        const chunk = { first: samples.length, count: 0, dts };
+        let pos = chunkOff(c);
+        for (let k = 0; k < per && samples.length < n; k++) {
+          const i = samples.length;
+          const size = sizes(i);
+          if (pos + size > u8.length) throw new Error('File is incomplete');
+          const dur = durs[i] !== undefined ? durs[i] : (durs[durs.length - 1] || 0);
+          samples.push({ off: pos, size, dur, cto: ctos[i] || 0, sync: syncSet ? syncSet.has(i + 1) : true, dts });
+          pos += size;
+          dts += dur;
+          chunk.count++;
+        }
+        if (chunk.count) chunks.push(chunk);
+      }
+      if (!samples.length) continue;
+      let mediaDuration = 0;
+      for (const s of samples) mediaDuration += s.dur;
+      out.push({
+        f, handler, trackId: d.getUint32(tkhd.data + (u8[tkhd.data] === 1 ? 20 : 12)), timescale,
+        language: d.getUint16(mdhd.data + (mv === 1 ? 32 : 20)),
+        width: d.getUint32(tkhd.end - 8), height: d.getUint32(tkhd.end - 4),
+        movieTimescale, edits: readEdits(f, tk),
+        stsd: rawBox(f, stsd), hdlr: rawBox(f, hdlr),
+        minfOther: mi.filter((b) => b.type !== 'stbl').map((b) => rawBox(f, b)),
+        samples, chunks, mediaDuration
+      });
+    }
+    if (!out.length) throw new Error('File has no playable tracks');
+    return out;
   }
 
   // ---------- writing ----------
@@ -347,7 +461,12 @@
   }
 
   function remux(inputs) {
-    const tracks = inputs.filter(Boolean).map(parseTrack);
+    return build(inputs.filter(Boolean).map(parseTrack));
+  }
+
+  // Write already-read tracks (from parseTrack / parseFile, or made by hand) as one MP4.
+  function build(tracks) {
+    tracks = tracks.filter(Boolean);
     if (!tracks.length) throw new Error('Nothing to join');
     tracks.forEach(normalizeOffsets);
     tracks.sort((a, b) => (a.handler === 'vide' ? 0 : 1) - (b.handler === 'vide' ? 0 : 1));
@@ -415,7 +534,7 @@
     };
   }
 
-  const api = { remux, parseTrack };
+  const api = { remux, build, parseTrack, parseFile, readBoxes, box, bytes, vf };
   root.QISMux = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

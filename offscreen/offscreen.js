@@ -214,8 +214,91 @@ async function cropShot(msg) {
   return { url, w: sw, h: sh };
 }
 
+// ---------- Instagram story video with the username ----------
+// Picks the sharpest copy the browser can read, then has src/storyburn.js put
+// Instagram's header (profile picture, username, time) on every frame.
+async function canDecode(codecs) {
+  if (!codecs || !self.VideoDecoder) return !!self.VideoDecoder;
+  try {
+    const s = await VideoDecoder.isConfigSupported({ codec: codecs });
+    return !!(s && s.supported);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function loadAvatar(url) {
+  const safe = safeUrl(url);
+  if (!safe) return null;
+  try {
+    const res = await fetch(safe, { cache: 'force-cache' });
+    if (!res.ok) return null;
+    return await createImageBitmap(await res.blob());
+  } catch (e) {
+    return null;
+  }
+}
+
+async function storyVideo(msg) {
+  const prog = msg.progressive && safeUrl(msg.progressive.url) ? msg.progressive : null;
+  const m = msg.dash ? parseManifest(msg.dash) : null;
+  const options = [];
+  if (m && m.video.length) {
+    const list = m.video.slice().sort((a, b) =>
+      b.w * b.h - a.w * a.h || codecRank(b.codecs) - codecRank(a.codecs) || b.bandwidth - a.bandwidth);
+    for (const v of list) {
+      if (await canDecode(v.codecs)) { options.push({ dash: v, audio: pickAudio(m.audio), px: v.w * v.h }); break; }
+    }
+  }
+  if (prog) options.push({ url: prog.url, px: (prog.w || 0) * (prog.h || 0) });
+  options.sort((a, b) => b.px - a.px); // sharpest first (stable: the split copy wins a tie)
+  if (!options.length) return { error: 'Couldn’t find this story’s video file' };
+
+  const avatar = await loadAvatar(msg.overlay && msg.overlay.avatarUrl);
+  let lastSent = -1;
+  const onProgress = (p) => {
+    const pct = Math.floor(p * 100);
+    if (pct < lastSent + 5 && pct < 100) return;
+    lastSent = pct;
+    chrome.runtime.sendMessage({ type: 'story-video-progress', job: msg.job, pct }).catch(() => {});
+  };
+  let lastError = null;
+  for (const o of options) {
+    try {
+      let video, audio;
+      if (o.dash) {
+        const [vb, ab] = await Promise.all([getBytes(o.dash.url), o.audio ? getBytes(o.audio.url) : null]);
+        video = QISMux.parseTrack(vb);
+        audio = ab ? QISMux.parseTrack(ab) : null;
+      } else {
+        const tracks = QISMux.parseFile(await getBytes(o.url));
+        video = tracks.find((t) => t.handler === 'vide');
+        audio = tracks.find((t) => t.handler === 'soun') || null;
+      }
+      if (!video) throw new Error('This story has no picture track');
+      const r = await QISBurn.burn({
+        video,
+        audio,
+        overlay: (W, H) => QISBurn.header(msg.overlay, W, H, avatar),
+        onProgress
+      });
+      const url = URL.createObjectURL(r.blob);
+      setTimeout(() => URL.revokeObjectURL(url), BLOB_LIFETIME);
+      return { url, w: r.w, h: r.h, size: r.blob.size, hasAudio: r.hasAudio };
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  if (avatar && avatar.close) avatar.close();
+  return { error: (lastError && lastError.message) || 'Couldn’t add the username to this video' };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== 'qis-offscreen') return false;
+  if (msg.type === 'story-video') {
+    storyVideo(msg).then(sendResponse, (e) => sendResponse({ error: String((e && e.message) || e) }));
+    return true;
+  }
   if (msg.type === 'crop') {
     cropShot(msg).then(sendResponse, (e) => sendResponse({ error: String((e && e.message) || e) }));
     return true;
