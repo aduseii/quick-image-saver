@@ -13,7 +13,8 @@
   }
 
   const R = globalThis.QIS;
-  const MIN_SIZE = 64;
+  const MIN_SIZE = 96; // smaller pictures are icons, avatars and emoji
+  const MIN_BG = 120; // a background picture has to be bigger still to count as a picture
   const BTN = 32;
   const GAP = 6; // space between the picture and the button when it sits outside the picture
   const EDGE = 4; // keep the button at least this far from the window edge
@@ -173,15 +174,19 @@
     return out;
   }
 
-  function bigEnough(el) {
+  function bigEnough(el, min) {
     const r = el.getBoundingClientRect();
-    return r.width >= MIN_SIZE && r.height >= MIN_SIZE;
+    min = min || MIN_SIZE;
+    return r.width >= min && r.height >= min;
   }
 
   function bgUrl(el) {
-    let s;
-    try { s = getComputedStyle(el).backgroundImage; } catch (e) { return null; }
+    let s, cs;
+    try { cs = getComputedStyle(el); s = cs.backgroundImage; } catch (e) { return null; }
     if (!s || s === 'none') return null;
+    // A small picture tiled across a box is a texture or pattern, not a photo.
+    const tiled = !/no-repeat/.test(cs.backgroundRepeat) && /^(auto|auto auto)$/.test(cs.backgroundSize || 'auto');
+    if (tiled) return null;
     const m = s.match(/url\((['"]?)(.*?)\1\)/);
     return m ? R.abs(m[2], document.baseURI) : null;
   }
@@ -217,7 +222,7 @@
       }
       if (tag === 'svg' || tag === 'SVG' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'IFRAME') continue;
       const bg = bgUrl(el);
-      if (bg && bigEnough(el)) return { el, kind: 'bg', url: bg, index: i };
+      if (bg && bigEnough(el, MIN_BG)) return { el, kind: 'bg', url: bg, index: i };
       if (i < 3) {
         const inner = imgInside(el, x, y);
         if (inner) return { el: inner, kind: 'img', index: i };
@@ -268,21 +273,59 @@
     return false;
   }
 
+  // Text of its own (not just inside its children), e.g. a caption or a headline.
+  function ownText(el) {
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3 && n.nodeValue.trim().length > 1) return true;
+    }
+    return false;
+  }
+
+  const FIELD = /^(INPUT|TEXTAREA|SELECT|OPTION|LABEL)$/;
+  const isField = (el) => FIELD.test(el.tagName) || el.isContentEditable || el.getAttribute('role') === 'textbox';
+
+  // The pointer is really on the picture, not on something lying on top of it.
+  // elementsFromPoint lists everything under the pointer, including pictures hidden
+  // behind a menu, a pop-up, a sticky header or a block of text: those don't count.
+  // Things that only sit on the picture (play buttons, the transparent layer
+  // Instagram puts over photos, a small label) do count.
+  function covered(found, stack) {
+    const mr = found.el.getBoundingClientRect();
+    const mArea = mr.width * mr.height;
+    if (!mArea) return true;
+    for (let i = 0; i < found.index && i < stack.length; i++) {
+      const el = stack[i];
+      if (el === host || el === found.el || el.contains(found.el)) continue;
+      const r = el.getBoundingClientRect();
+      const a = r.width * r.height;
+      if (!a) continue;
+      const w = Math.min(r.right, mr.right) - Math.max(r.left, mr.left);
+      const h = Math.min(r.bottom, mr.bottom) - Math.max(r.top, mr.top);
+      const onPicture = w > 0 && h > 0 ? w * h : 0;
+      if (onPicture < 0.6 * a) return true; // mostly somewhere else: a header, menu, pop-up, card...
+      if (isField(el)) return true; // a text box (search, comment, reply)
+      if (ownText(el) && (found.kind === 'bg' || a > 0.2 * mArea)) return true; // reading text, not looking at the picture
+    }
+    return false;
+  }
+
   function findImageAt(x, y) {
     const stack = stackAt(x, y);
     const vid = findVideoIn(stack);
     const img = findImageIn(stack, x, y);
+    let found = vid || img;
     if (vid && img) {
       // A cover/thumbnail over a video is the same thing: save the video.
       // A much smaller image sitting on top of a video is its own thing: save the image.
-      if (img.index < vid.index && area(img.el) < 0.6 * area(vid.el)) return img;
-      return vid;
+      found = img.index < vid.index && area(img.el) < 0.6 * area(vid.el) ? img : vid;
     }
-    return vid || img;
+    if (found && covered(found, stack)) return null;
+    return found;
   }
 
   // ---------- videos ----------
   const IG = /(^|\.)instagram\.com$/i.test(location.hostname);
+  const XSITE = /(^|\.)(x|twitter)\.com$/i.test(location.hostname);
 
   function directVideoSrc(v) {
     const list = [v.currentSrc, v.src];
@@ -294,7 +337,35 @@
   }
 
   function canSaveVideo(v) {
-    return IG || !!directVideoSrc(v);
+    if (IG || directVideoSrc(v)) return true;
+    return XSITE; // X streams its videos; the file is found from X's data when saving
+  }
+
+  // Which tweet a <video> on X belongs to, and which of its videos it is.
+  const STATUS = /\/([A-Za-z0-9_]{1,15})\/status\/(\d{5,25})/;
+  function xContext(video) {
+    const poster = video.getAttribute('poster') || video.poster || '';
+    const key = globalThis.QISX ? globalThis.QISX.mediaKey(poster) || globalThis.QISX.mediaKey(directVideoSrc(video)) : '';
+    let tweetId = '';
+    let user = '';
+    // The nearest tweet around the video: its time stamp links to the tweet.
+    let el = video.parentElement;
+    for (let i = 0; el && el !== document.body && i < 30; i++, el = el.parentElement) {
+      let link = null;
+      for (const t of el.querySelectorAll('a[href*="/status/"] time')) { link = t.closest('a'); break; }
+      if (!link && el.tagName === 'ARTICLE') link = el.querySelector('a[href*="/status/"]');
+      if (link) {
+        const m = (link.getAttribute('href') || '').match(STATUS);
+        if (m) { user = m[1]; tweetId = m[2]; }
+        break;
+      }
+      if (el.tagName === 'ARTICLE') break;
+    }
+    if (!tweetId) { // a tweet opened on its own page, or its full-screen video view
+      const m = location.pathname.match(STATUS);
+      if (m) { user = m[1]; tweetId = m[2]; }
+    }
+    return { key, tweetId, user, duration: Number.isFinite(video.duration) ? video.duration : 0 };
   }
 
   // Which Instagram post/reel/story a <video> belongs to.
@@ -331,15 +402,20 @@
     return {};
   }
 
-  // Ask the Instagram helper (src/ig-main.js, running in the page) for the video file.
+  // Ask a helper running in the page (src/ig-main.js or src/x-main.js) for the video file.
   let igSeq = 0;
-  function igAsk(fields) {
+  function igAsk(fields) { return pageAsk('qis:ig-req', 'qis:ig-res', fields, 'Instagram'); }
+  function xAsk(fields) { return pageAsk('qis:x-req', 'qis:x-res', fields, 'X'); }
+  function pageAsk(reqType, resType, fields, site) {
     return new Promise((resolve) => {
       const id = `${Date.now()}-${++igSeq}`;
       let acked = false;
       let timer = 0;
+      let finished = false;
       const done = (value) => {
-        document.removeEventListener('qis:ig-res', onRes);
+        if (finished) return;
+        finished = true;
+        document.removeEventListener(resType, onRes);
         clearTimeout(timer);
         resolve(value);
       };
@@ -350,10 +426,10 @@
         if (d.ack) { acked = true; return; }
         if ('result' in d) done(d.result || null);
       };
-      document.addEventListener('qis:ig-res', onRes);
-      document.dispatchEvent(new CustomEvent('qis:ig-req', { detail: JSON.stringify(Object.assign({ v: 1, id }, fields)) }));
+      document.addEventListener(resType, onRes);
+      document.dispatchEvent(new CustomEvent(reqType, { detail: JSON.stringify(Object.assign({ v: 1, id }, fields)) }));
       if (!acked) return done(null); // helper not on this page
-      timer = setTimeout(() => done({ error: 'Instagram took too long to answer — try again' }), 15000);
+      timer = setTimeout(() => done({ error: `${site} took too long to answer — try again` }), 15000);
     });
   }
 
@@ -375,6 +451,28 @@
       if (direct) return { candidates: [{ url: direct, verify: false }] };
       if (!res) throw new Error('Refresh this Instagram page, then try again');
       throw new Error(res.error || 'Couldn’t find this video’s file');
+    }
+    if (XSITE && !(direct && /\/tweet_video\//.test(direct))) {
+      // X videos: the page helper knows them from X's own data; if it doesn't
+      // (the tab was open before the extension started), the background asks X's embed data.
+      const ctx = xContext(video);
+      let res = await xAsk(ctx);
+      if (!res || !res.url) {
+        try {
+          const bg = await chrome.runtime.sendMessage({ type: 'x-video', req: ctx });
+          if (bg && (bg.url || bg.error)) res = bg;
+        } catch (e) {
+          if (/context invalidated/i.test(String(e && e.message))) throw e;
+        }
+      }
+      if (res && res.url) {
+        return {
+          candidates: [{ url: res.url, verify: false }],
+          name: res.name,
+          video: { url: res.url, w: res.width || 0, h: res.height || 0, dash: '' }
+        };
+      }
+      if (!direct) throw new Error((res && res.error) || 'Couldn’t find this video — open the post and try again');
     }
     if (!direct) throw new Error('This video can’t be saved');
     // Giphy, Tenor and Imgur often play a GIF as a small MP4. Ask for the GIF first.

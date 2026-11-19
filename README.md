@@ -1,6 +1,6 @@
 # Quick Image Saver
 
-Save any image from any website in its **full original quality**, **GIFs** with their animation intact, and **Instagram videos** in their sharpest version, without right-clicking or Save As dialogs. Keeps itself up to date.
+Save any image from any website in its **full original quality**, **GIFs** with their animation intact, and **Instagram and X (Twitter) videos** in their sharpest version, without right-clicking or Save As dialogs. Keeps itself up to date.
 
 ## Install (Chrome, Edge, Brave)
 
@@ -37,7 +37,7 @@ Version 1.3 gives the extension a fixed ID so the updater can find it, so it's i
 
 | Way | What to do |
 |---|---|
-| **Hover button** | Move your mouse over any image, GIF or video, then click the ↓ button that appears just outside it (above its top-right corner). Prefer it somewhere else? Popup → **Button position**: just outside, or any corner. |
+| **Hover button** | Move your mouse over any image, GIF or video, then click the ↓ button that appears just outside it (above its top-right corner). It only appears when the mouse is on the picture itself, not on a menu, header, pop-up or text lying over it, and not on icons, avatars or background patterns. Prefer it somewhere else? Popup → **Button position**: just outside, or any corner. |
 | **Alt + click** | Hold `Alt` and click any image, GIF or video. Works even when it's a link, and won't pause Instagram videos. |
 | **Keyboard** | Point at an image, GIF or video and press `Alt + Shift + S`. |
 | **Instagram story screenshot** | On a story, click the camera next to the save arrow, or press `Alt + Shift + D`. See below. |
@@ -87,6 +87,12 @@ How it chooses:
 
 If anything goes wrong while getting the sharpest copy, it falls back to the best single-file version, so a save never fails because of this.
 
+## X (Twitter) videos
+
+Hover a video on X (timeline, a post, a quoted post, or the full-screen video view), click the save arrow, or Alt + click it. It saves the sharpest MP4 X has for that video (often 720p or 1080p) with sound, named after the account and post, e.g. `sitcomcrave_1858000000000000999.mp4` (`_2`, `_3` for the second or third video in a post). The "Saved" message shows the quality you got.
+
+X streams its videos, so the file address isn't on the page. The extension reads it from the data X has already loaded for your timeline. For a tab that was open before the extension started, it asks X's public embed data for that post instead. If a video still can't be found (for example from a protected account), open the post and save again.
+
 ## GIFs
 
 A GIF is saved as the GIF itself. Every frame, the timing and the loop stay exactly as they are: the file is copied byte for byte, and it is never flattened into a still picture or recompressed into a JPEG, PNG or WebP.
@@ -133,6 +139,8 @@ manifest.json      extension definition
 src/resolve.js     finds the highest-quality URL for an image or GIF
 src/content.js     hover button, Alt+click, shortcut, toast messages
 src/ig-main.js     Instagram helper: finds the video file for a post/reel/story
+src/xvideo.js      reads X (Twitter) data: finds every video's MP4 copies and picks the sharpest
+src/x-main.js      X helper: notes the videos in the data X loads, answers which file a video is
 src/mp4mux.js      reads and writes MP4 files; joins separate picture + sound streams (lossless)
 src/storyburn.js   puts the story header (picture, username, time) on every frame of a video
 offscreen/         hidden helper page that picks the sharpest copy and joins it

@@ -5,8 +5,9 @@
  */
 'use strict';
 
-importScripts('resolve.js');
+importScripts('resolve.js', 'xvideo.js');
 const QIS = globalThis.QIS;
+const QISX = globalThis.QISX;
 
 const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: 'Saved Images', perSite: false, autoUpdate: true };
 
@@ -305,6 +306,34 @@ async function saveVideo(msg, settings, pageUrl) {
   const res = await saveOne(msg.candidates, pageUrl, settings, null, { name: msg.name, kind: 'video' });
   if (res.ok && v) res.quality = qualityLabel(v.w, v.h);
   return res;
+}
+
+// ---------- X / Twitter videos ----------
+// Fallback when the page helper hasn't seen the tweet's data (for example a tab
+// that was open before the extension started): X's public embed data for the
+// tweet lists the same MP4 copies.
+const xCache = new Map(); // tweet id -> items
+async function xVideo(req) {
+  req = req && typeof req === 'object' ? req : {};
+  const tweetId = /^\d{5,25}$/.test(String(req.tweetId || '')) ? String(req.tweetId) : '';
+  if (!tweetId) return { error: 'Couldn’t tell which post this video is from — open the post and try again' };
+  let items = xCache.get(tweetId);
+  if (!items) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 10000);
+    try {
+      const res = await fetch(QISX.embedUrl(tweetId), { credentials: 'omit', signal: ctl.signal });
+      if (!res.ok) return { error: 'Couldn’t find this video — open the post and try again' };
+      items = QISX.collect(await res.json());
+    } finally {
+      clearTimeout(timer);
+    }
+    xCache.set(tweetId, items);
+    if (xCache.size > 200) xCache.delete(xCache.keys().next().value);
+  }
+  const found = QISX.pick(items, { key: req.key || '', tweetId, duration: +req.duration || 0 });
+  const out = found && QISX.result(found, { tweetId, user: req.user || '' });
+  return out || { error: 'Couldn’t find this video — open the post and try again' };
 }
 
 async function handleSave(msg, sender) {
@@ -606,6 +635,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (tabId != null) chrome.tabs.sendMessage(tabId, { type: 'story-video-progress', pct: msg.pct }, { frameId: 0 }).catch(() => {});
     return false;
   }
+  if (msg.type === 'x-video') {
+    xVideo(msg.req).then(sendResponse, () => sendResponse({ error: 'Couldn’t reach X — try again' }));
+    return true;
+  }
   if (msg.type === 'story-shot') {
     handleStoryShot(msg, sender).then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
     return true;
@@ -637,9 +670,14 @@ chrome.runtime.onInstalled.addListener(async () => {
         target: { tabId: t.id }, files: ['src/ig-main.js'], world: 'MAIN'
       }).catch(() => {});
     }
+    if (/^https:\/\/([^/]+\.)?(x|twitter)\.com\//.test(t.url || '')) {
+      await chrome.scripting.executeScript({
+        target: { tabId: t.id }, files: ['src/xvideo.js', 'src/x-main.js'], world: 'MAIN'
+      }).catch(() => {});
+    }
     chrome.scripting.executeScript({
       target: { tabId: t.id, allFrames: true },
-      files: ['src/resolve.js', 'src/content.js']
+      files: ['src/resolve.js', 'src/xvideo.js', 'src/content.js']
     }).catch(() => {});
   }
 });

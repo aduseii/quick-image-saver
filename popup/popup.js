@@ -88,7 +88,7 @@ async function collect() {
     return await ask();
   } catch (e) {
     // Content script not there yet (page opened before install) — inject and retry once.
-    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/resolve.js', 'src/content.js'] });
+    await chrome.scripting.executeScript({ target: { tabId }, files: ['src/resolve.js', 'src/xvideo.js', 'src/content.js'] });
     return await ask();
   }
 }
