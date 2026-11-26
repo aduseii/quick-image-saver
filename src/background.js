@@ -276,8 +276,66 @@ chrome.downloads.onChanged.addListener((delta) => {
 
 const qualityLabel = (w, h) => (w && h ? `${Math.min(w, h)}p` : '');
 
+// ---------- TikTok videos ----------
+// TikTok's file servers refuse requests that don't say they come from
+// tiktok.com. A rule adds that (Referer: https://www.tiktok.com/) to the
+// extension's own requests to TikTok's servers, never to anything a tab loads.
+const TT_RULE_ID = 9101;
+const TT_DOMAINS = ['tiktok.com', 'tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'tiktokv.com', 'tiktokv.us', 'tiktokv.eu', 'byteoversea.com', 'ibytedtos.com', 'muscdn.com'];
+let ttRuleReady = null;
+function ensureTikTokRule() {
+  if (!ttRuleReady) {
+    ttRuleReady = chrome.declarativeNetRequest.updateSessionRules({
+      removeRuleIds: [TT_RULE_ID],
+      addRules: [{
+        id: TT_RULE_ID,
+        priority: 1,
+        action: {
+          type: 'modifyHeaders',
+          requestHeaders: [{ header: 'Referer', operation: 'set', value: 'https://www.tiktok.com/' }]
+        },
+        condition: {
+          requestDomains: TT_DOMAINS,
+          tabIds: [chrome.tabs.TAB_ID_NONE],
+          resourceTypes: ['xmlhttprequest', 'media', 'other']
+        }
+      }]
+    }).catch(() => { ttRuleReady = null; });
+  }
+  return ttRuleReady;
+}
+
+async function saveTikTok(msg, settings, pageUrl) {
+  const copies = (Array.isArray(msg.video.tiktok) ? msg.video.tiktok : []).filter((c) => c && Array.isArray(c.urls) && c.urls.length).slice(0, 4);
+  if (!copies.length) return { ok: false, error: 'Couldn’t find this TikTok’s video file' };
+  const file = `${cleanSegment(msg.name || '', 120) || 'tiktok_video'}.mp4`;
+  const folder = folderFor(settings, pageUrl);
+  const target = folder ? `${folder}/${file}` : file;
+  await ensureTikTokRule();
+  saveJobs++;
+  try {
+    await ensureOffscreen();
+    const got = await chrome.runtime.sendMessage({ target: 'qis-offscreen', type: 'fetch-video', copies });
+    if (got && got.url) {
+      const id = await download(got.url, target, 'video');
+      pendingBlobs.set(id, got.url);
+      return { ok: true, filename: file, quality: qualityLabel(got.w, got.h) };
+    }
+  } catch (e) {
+    /* fall back to a plain download below */
+  } finally {
+    saveJobs--;
+    scheduleOffscreenClose();
+  }
+  // Last try: let the browser download the sharpest copy itself.
+  const first = copies[0];
+  await download(first.urls[0], target, 'video');
+  return { ok: true, filename: file, quality: qualityLabel(first.w, first.h) };
+}
+
 async function saveVideo(msg, settings, pageUrl) {
   const v = msg.video;
+  if (v && Array.isArray(v.tiktok)) return saveTikTok(msg, settings, pageUrl);
   let best = null;
   if (v && v.dash) {
     saveJobs++;
@@ -673,6 +731,11 @@ chrome.runtime.onInstalled.addListener(async () => {
     if (/^https:\/\/([^/]+\.)?(x|twitter)\.com\//.test(t.url || '')) {
       await chrome.scripting.executeScript({
         target: { tabId: t.id }, files: ['src/xvideo.js', 'src/x-main.js'], world: 'MAIN'
+      }).catch(() => {});
+    }
+    if (/^https:\/\/([^/]+\.)?tiktok\.com\//.test(t.url || '')) {
+      await chrome.scripting.executeScript({
+        target: { tabId: t.id }, files: ['src/ttvideo.js', 'src/tt-main.js'], world: 'MAIN'
       }).catch(() => {});
     }
     chrome.scripting.executeScript({

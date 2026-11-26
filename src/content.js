@@ -326,6 +326,7 @@
   // ---------- videos ----------
   const IG = /(^|\.)instagram\.com$/i.test(location.hostname);
   const XSITE = /(^|\.)(x|twitter)\.com$/i.test(location.hostname);
+  const TTSITE = /(^|\.)tiktok\.com$/i.test(location.hostname);
 
   function directVideoSrc(v) {
     const list = [v.currentSrc, v.src];
@@ -338,7 +339,51 @@
 
   function canSaveVideo(v) {
     if (IG || directVideoSrc(v)) return true;
-    return XSITE; // X streams its videos; the file is found from X's data when saving
+    return XSITE || TTSITE; // X and TikTok stream their videos; the file is found from their data when saving
+  }
+
+  // Which TikTok post a <video> belongs to.
+  const TT_POST = /\/@([^/?#]*)\/(?:video|photo)\/(\d{8,25})/;
+  function ttContext(video) {
+    let postId = '';
+    let user = '';
+    let el = video;
+    for (let i = 0; el && el !== document.body && i < 25; i++, el = el.parentElement) {
+      // TikTok's player box is named after the post: id="xgwrapper-0-7312345678901234567"
+      const m = (el.id || '').match(/(?:^|-)(\d{15,25})$/);
+      if (m) { postId = m[1]; break; }
+      if (i > 0) {
+        const links = el.querySelectorAll('a[href*="/video/"]');
+        const ids = new Set();
+        let who = '';
+        for (let j = 0; j < links.length && j < 40; j++) {
+          const lm = (links[j].getAttribute('href') || '').match(TT_POST);
+          if (lm) { ids.add(lm[2]); who = who || lm[1]; }
+        }
+        if (ids.size === 1) { postId = [...ids][0]; user = who; break; }
+        if (ids.size > 1) break;
+      }
+    }
+    const pm = location.pathname.match(TT_POST);
+    if (!postId && pm) { postId = pm[2]; user = pm[1]; }
+    if (postId && !user) {
+      // The account name next to the video (feed items link to the poster's profile).
+      let box = video.parentElement;
+      for (let i = 0; box && box !== document.body && i < 12 && !user; i++, box = box.parentElement) {
+        const a = box.querySelector('a[href^="/@"]');
+        const um = a && (a.getAttribute('href') || '').match(/^\/@([^/?#]+)/);
+        if (um) user = um[1];
+      }
+      if (!user && pm && pm[2] === postId) user = pm[1];
+    }
+    const src = video.currentSrc || video.src || '';
+    return {
+      postId,
+      user: decodeURIComponent(user || ''),
+      src: /^https:/i.test(src) ? src : '',
+      poster: video.getAttribute('poster') || '',
+      duration: Number.isFinite(video.duration) ? video.duration : 0
+    };
   }
 
   // Which tweet a <video> on X belongs to, and which of its videos it is.
@@ -406,6 +451,7 @@
   let igSeq = 0;
   function igAsk(fields) { return pageAsk('qis:ig-req', 'qis:ig-res', fields, 'Instagram'); }
   function xAsk(fields) { return pageAsk('qis:x-req', 'qis:x-res', fields, 'X'); }
+  function ttAsk(fields) { return pageAsk('qis:tt-req', 'qis:tt-res', fields, 'TikTok'); }
   function pageAsk(reqType, resType, fields, site) {
     return new Promise((resolve) => {
       const id = `${Date.now()}-${++igSeq}`;
@@ -451,6 +497,24 @@
       if (direct) return { candidates: [{ url: direct, verify: false }] };
       if (!res) throw new Error('Refresh this Instagram page, then try again');
       throw new Error(res.error || 'Couldn’t find this video’s file');
+    }
+    if (TTSITE) {
+      // TikTok: the page helper knows every copy of the post from TikTok's own data.
+      // TikTok's file servers only answer when the request looks like it came from
+      // TikTok, so the background fetches the file (see saveTikTok there).
+      const res = await ttAsk(ttContext(video));
+      if (res && Array.isArray(res.copies) && res.copies.length) {
+        return {
+          candidates: [],
+          name: res.name,
+          video: { url: '', w: res.width || 0, h: res.height || 0, dash: '', tiktok: res.copies }
+        };
+      }
+      if (direct) {
+        return { candidates: [], video: { url: '', w: video.videoWidth || 0, h: video.videoHeight || 0, dash: '', tiktok: [{ urls: [direct], w: video.videoWidth || 0, h: video.videoHeight || 0 }] } };
+      }
+      if (!res) throw new Error('Refresh this TikTok page, then try again');
+      throw new Error(res.error || 'Couldn’t find this TikTok’s video — open the post and try again');
     }
     if (XSITE && !(direct && /\/tweet_video\//.test(direct))) {
       // X videos: the page helper knows them from X's own data; if it doesn't
@@ -790,8 +854,8 @@
       } else {
         candidates = await portable(candidatesFor(found), found.kind === 'img' ? found.el : null);
       }
-      if (!candidates.length && !(video && video.dash)) throw new Error('No image address found');
-      if (video && video.dash) {
+      if (!candidates.length && !(video && (video.dash || video.tiktok))) throw new Error('No image address found');
+      if (video && (video.dash || video.tiktok)) {
         slowTimer = setTimeout(() => toast('Getting the best quality…', false, 'wait'), 900);
       } else if (isGifTarget(found)) {
         slowTimer = setTimeout(() => toast('Getting the full GIF…', false, 'wait'), 900);

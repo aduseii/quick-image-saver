@@ -1,6 +1,6 @@
 # Quick Image Saver
 
-Save any image from any website in its **full original quality**, **GIFs** with their animation intact, and **Instagram and X (Twitter) videos** in their sharpest version, without right-clicking or Save As dialogs. Keeps itself up to date.
+Save any image from any website in its **full original quality**, **GIFs** with their animation intact, and **Instagram, X (Twitter) and TikTok videos** in their sharpest version, without right-clicking or Save As dialogs. Keeps itself up to date.
 
 ## Install (Chrome, Edge, Brave)
 
@@ -93,6 +93,14 @@ Hover a video on X (timeline, a post, a quoted post, or the full-screen video vi
 
 X streams its videos, so the file address isn't on the page. The extension reads it from the data X has already loaded for your timeline. For a tab that was open before the extension started, it asks X's public embed data for that post instead. If a video still can't be found (for example from a protected account), open the post and save again.
 
+## TikTok videos
+
+Hover a video on TikTok (For You, Following, a profile, or an opened post), click the save arrow, or Alt + click it. It saves the sharpest copy TikTok has, **without the TikTok watermark**, with sound, named after the account and post, e.g. `samisheen_7441234567890123456.mp4`. The "Saved" message shows the quality you got (often 1080p).
+
+How it chooses: TikTok keeps each video in several qualities and two formats. The biggest picture wins; at the same size the H.264 copy wins over H.265 (H.265 doesn't open in Canva or older Windows apps); then the one carrying more detail. The watermarked "download" copy TikTok offers is never used.
+
+TikTok streams its videos, so the extension reads the file addresses from the data TikTok has already loaded. If it hasn't seen a post yet, it reads that one post's page, the same as opening it. TikTok's file servers only answer requests that say they come from tiktok.com, so the extension adds that to its own downloads from TikTok (nothing your tabs load is changed). If a video can't be found, open the post and save again; for a tab that was open before an update, refresh it once.
+
 ## GIFs
 
 A GIF is saved as the GIF itself. Every frame, the timing and the loop stay exactly as they are: the file is copied byte for byte, and it is never flattened into a still picture or recompressed into a JPEG, PNG or WebP.
@@ -141,6 +149,8 @@ src/content.js     hover button, Alt+click, shortcut, toast messages
 src/ig-main.js     Instagram helper: finds the video file for a post/reel/story
 src/xvideo.js      reads X (Twitter) data: finds every video's MP4 copies and picks the sharpest
 src/x-main.js      X helper: notes the videos in the data X loads, answers which file a video is
+src/ttvideo.js     reads TikTok data: finds every copy of each video and picks the sharpest, watermark-free
+src/tt-main.js     TikTok helper: notes the videos in the data TikTok loads, answers which file a video is
 src/mp4mux.js      reads and writes MP4 files; joins separate picture + sound streams (lossless)
 src/storyburn.js   puts the story header (picture, username, time) on every frame of a video
 offscreen/         hidden helper page that picks the sharpest copy and joins it

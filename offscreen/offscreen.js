@@ -123,6 +123,33 @@ async function bestVideo(msg) {
 
 const MAX_GIF_BYTES = 250 * 1024 * 1024;
 
+// TikTok: fetch the sharpest copy that answers (each copy has a few mirror
+// addresses). The background has already set the Referer TikTok asks for.
+// Only accept a real MP4 file, never an error page.
+async function fetchVideo(msg) {
+  const copies = Array.isArray(msg.copies) ? msg.copies : [];
+  let last = '';
+  for (const c of copies) {
+    for (const url of (Array.isArray(c.urls) ? c.urls : []).slice(0, 4)) {
+      if (!/^https:\/\//i.test(url)) continue;
+      try {
+        const res = await fetch(url, { cache: 'no-store', credentials: 'include' });
+        if (!res.ok) { last = `TikTok answered ${res.status}`; continue; }
+        const blob = await res.blob();
+        const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+        const isMp4 = head.length >= 8 && String.fromCharCode(head[4], head[5], head[6], head[7]) === 'ftyp';
+        if (!isMp4 || blob.size < 10000) { last = 'TikTok sent something that isn’t a video'; continue; }
+        const out = URL.createObjectURL(new Blob([blob], { type: 'video/mp4' }));
+        setTimeout(() => URL.revokeObjectURL(out), BLOB_LIFETIME);
+        return { url: out, w: c.w || 0, h: c.h || 0, size: blob.size };
+      } catch (e) {
+        last = (e && e.message) || 'network error';
+      }
+    }
+  }
+  return { error: last || 'Couldn’t download this TikTok' };
+}
+
 // Download the GIF and keep the bytes exactly. Reject anything that is not a GIF
 // file (a still JPEG/WebP, or an HTML page), so a save never silently drops frames.
 async function exactGif(url) {
@@ -305,6 +332,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   }
   if (msg.type === 'exact-gif') {
     exactGif(msg.url).then(sendResponse, () => sendResponse({ ok: false, network: true }));
+    return true;
+  }
+  if (msg.type === 'fetch-video') {
+    fetchVideo(msg).then(sendResponse, (e) => sendResponse({ error: String((e && e.message) || e) }));
     return true;
   }
   if (msg.type === 'best-video') {
