@@ -11,7 +11,7 @@ const QIS = globalThis.QIS;
 const QISX = globalThis.QISX;
 const QISTT = globalThis.QISTT;
 
-const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: 'Saved Images', perSite: false, autoUpdate: true, convertJpg: true };
+const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true };
 
 // Prefer original JPG/PNG/GIF over CDN-converted formats when the server offers a choice.
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/*;q=0.9,*/*;q=0.8';
@@ -233,7 +233,17 @@ async function saveOne(candidates, pageUrl, settings, seen, opts) {
   return { ok: true, filename: file, url: savedUrl, quality: gifSave ? 'original' : undefined };
 }
 
+// 2.0.1: files go straight into Downloads. Earlier versions stored a "Saved Images"
+// folder in the settings, so clear it once; a folder chosen after this is kept.
+const folderMoved = (async () => {
+  const { straightToDownloads } = await chrome.storage.local.get({ straightToDownloads: false });
+  if (straightToDownloads) return;
+  await chrome.storage.sync.set({ folder: '', perSite: false });
+  await chrome.storage.local.set({ straightToDownloads: true });
+})().catch(() => {});
+
 async function getSettings() {
+  await folderMoved;
   return chrome.storage.sync.get(DEFAULTS);
 }
 
@@ -789,6 +799,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
 // ---------- install: defaults + start working in already-open tabs ----------
 chrome.runtime.onInstalled.addListener(async () => {
   await chrome.storage.local.set({ instanceStart: Date.now() });
+  await folderMoved;
   const current = await chrome.storage.sync.get(DEFAULTS);
   await chrome.storage.sync.set(current);
   chrome.alarms.clear(UPDATE.alarm).finally(() => ensureUpdateAlarm(1));

@@ -46,7 +46,7 @@ Version 1.3 gives the extension a fixed ID so the updater can find it, so it's i
 | **Whole page** | Click the toolbar icon, then **Save all images on this page** (skips icons and tiny images). |
 | **TikTok link** | Click the toolbar icon, paste one or more TikTok links, click **Save**. |
 
-Files go to `Downloads\Saved Images` by default. You can change the folder name in the popup, or turn on **A folder for each website** to sort them automatically.
+Files go straight into your `Downloads` folder. If you'd rather keep them in a folder of their own, type a name under **Save to** in the popup, or turn on **A folder for each website** to sort them automatically.
 
 ## Choose images & videos (save in bulk)
 

@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: 'Saved Images', perSite: false, autoUpdate: true, convertJpg: true };
+const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true };
 const $ = (id) => document.getElementById(id);
 
 let items = [];
