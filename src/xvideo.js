@@ -103,6 +103,7 @@
       h: num(orig.height),
       index,
       count,
+      thumb: /^https:\/\/pbs\.twimg\.com\//.test(str(media.media_url_https)) ? str(media.media_url_https) : '',
       variants
     };
   }

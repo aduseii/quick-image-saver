@@ -2,14 +2,16 @@
  * Quick Image Saver — background service worker.
  * Picks the best candidate URL (checking guesses with the server first) and
  * hands it to the browser's download manager — no "Save as" dialog.
+ * Also turns downloaded WebP/AVIF/HEIC/GIF pictures into JPGs (src/autojpg.js).
  */
 'use strict';
 
-importScripts('resolve.js', 'xvideo.js');
+importScripts('resolve.js', 'xvideo.js', 'ttvideo.js');
 const QIS = globalThis.QIS;
 const QISX = globalThis.QISX;
+const QISTT = globalThis.QISTT;
 
-const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: 'Saved Images', perSite: false, autoUpdate: true };
+const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: 'Saved Images', perSite: false, autoUpdate: true, convertJpg: true };
 
 // Prefer original JPG/PNG/GIF over CDN-converted formats when the server offers a choice.
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/*;q=0.9,*/*;q=0.8';
@@ -180,6 +182,9 @@ function folderFor(settings, pageUrl) {
       if (h) parts.push(cleanSegment(h, 60));
     } catch (e) { /* ignore */ }
   }
+  if (settings.subfolder) { // set for one batch in the gallery
+    parts.push(...String(settings.subfolder).split(/[\\/]+/).map((p) => cleanSegment(p, 60)).filter(Boolean));
+  }
   return parts.join('/');
 }
 
@@ -199,9 +204,13 @@ async function download(url, filename, kind) {
   }
 }
 
-async function bumpCount(n) {
-  const { savedCount = 0 } = await chrome.storage.local.get({ savedCount: 0 });
-  await chrome.storage.local.set({ savedCount: savedCount + n });
+let counting = Promise.resolve(); // one at a time, so saves finishing together are all counted
+function bumpCount(n) {
+  counting = counting.then(async () => {
+    const { savedCount = 0 } = await chrome.storage.local.get({ savedCount: 0 });
+    await chrome.storage.local.set({ savedCount: savedCount + n });
+  }).catch(() => {});
+  return counting;
 }
 
 async function saveOne(candidates, pageUrl, settings, seen, opts) {
@@ -251,7 +260,7 @@ async function ensureOffscreen() {
     creatingOffscreen = chrome.offscreen.createDocument({
       url: OFFSCREEN_URL,
       reasons: ['BLOBS'],
-      justification: 'Keep original GIF bytes, join Instagram video and sound into one file, and add the username to story videos'
+      justification: 'Keep original GIF bytes, join Instagram video and sound into one file, add the username to story videos, and convert downloaded WebP/AVIF/HEIC/GIF pictures to JPG'
     }).finally(() => { creatingOffscreen = null; });
   }
   await creatingOffscreen;
@@ -333,6 +342,63 @@ async function saveTikTok(msg, settings, pageUrl) {
   return { ok: true, filename: file, quality: qualityLabel(first.w, first.h) };
 }
 
+// A pasted TikTok link. First read the post's page quietly; if TikTok answers
+// with a check page instead, open the post in a muted background tab (where its
+// own page works normally), read it there and close the tab again.
+async function saveTikTokLink(link) {
+  const ask = QISTT.parseLink(link);
+  if (!ask) return { ok: false, error: 'That isn’t a TikTok link' };
+  await ensureTikTokRule();
+  let post = null;
+  let photo = ask.photo;
+  try {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 12000);
+    try {
+      const res = await fetch(ask.url, { credentials: 'include', signal: ctl.signal });
+      const end = QISTT.parseLink(res.url); // short links lead to the real address
+      if (end && end.id) { ask.id = end.id; ask.user = end.user; ask.url = end.url; photo = photo || end.photo; }
+      if (res.ok && ask.id) {
+        const known = QISTT.pageDataFromHtml(await res.text()).flatMap((d) => QISTT.collect(d));
+        post = QISTT.result(QISTT.pick(known, { id: ask.id }), ask);
+      }
+    } finally { clearTimeout(timer); }
+  } catch (e) { /* try the tab */ }
+  if (!post && !photo) post = await readTikTokInTab(ask);
+  if (!post) {
+    return { ok: false, error: photo ? 'That’s a photo post: open it, then use “Choose images & videos”' : 'Couldn’t get that TikTok. Check that it’s public and still up' };
+  }
+  const res = await saveTikTok({ name: post.name, video: { tiktok: post.copies } }, await getSettings(), 'https://www.tiktok.com/');
+  if (res.ok) bumpCount(1);
+  return res;
+}
+
+async function readTikTokInTab(ask) {
+  let tab;
+  try {
+    tab = await chrome.tabs.create({ url: ask.url, active: false });
+    chrome.tabs.update(tab.id, { muted: true }).catch(() => {});
+    const until = Date.now() + 20000;
+    while (Date.now() < until) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const got = await chrome.tabs.sendMessage(tab.id, { type: 'tiktok-post', id: ask.id }, { frameId: 0 }).catch(() => null);
+      if (got && Array.isArray(got.copies) && got.copies.length) return got;
+    }
+  } catch (e) { /* not found */ } finally {
+    if (tab) chrome.tabs.remove(tab.id).catch(() => {});
+  }
+  return null;
+}
+
+// ---------- the gallery ----------
+async function openGallery(tab) {
+  if (!tab || tab.id == null) return;
+  await chrome.tabs.create({
+    url: chrome.runtime.getURL(`gallery/gallery.html?tab=${tab.id}`),
+    index: tab.index + 1, windowId: tab.windowId, openerTabId: tab.id
+  });
+}
+
 async function saveVideo(msg, settings, pageUrl) {
   const v = msg.video;
   if (v && Array.isArray(v.tiktok)) return saveTikTok(msg, settings, pageUrl);
@@ -397,6 +463,7 @@ async function xVideo(req) {
 async function handleSave(msg, sender) {
   try {
     const settings = await getSettings();
+    if (typeof msg.subfolder === 'string') settings.subfolder = msg.subfolder;
     const pageUrl = msg.pageUrl || (sender.tab && sender.tab.url) || '';
     const res = msg.kind === 'video' && msg.video
       ? await saveVideo(msg, settings, pageUrl)
@@ -680,6 +747,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     handleSave(msg, sender).then(sendResponse);
     return true;
   }
+  if (msg.type === 'tiktok-link') {
+    saveTikTokLink(msg.link).then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
+    return true;
+  }
   if (msg.type === 'save-many') {
     handleSaveMany(msg).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
@@ -706,10 +777,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
 // ---------- keyboard shortcuts ----------
 chrome.commands.onCommand.addListener(async (command, tab) => {
-  if (command !== 'save-hovered' && command !== 'screenshot-story' && command !== 'story-video-username') return;
+  if (command !== 'save-hovered' && command !== 'screenshot-story' && command !== 'story-video-username' && command !== 'open-gallery') return;
   if (!tab) [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || tab.id == null) return;
-  if (command === 'save-hovered') chrome.tabs.sendMessage(tab.id, { type: 'save-hovered' }).catch(() => {});
+  if (command === 'open-gallery') openGallery(tab);
+  else if (command === 'save-hovered') chrome.tabs.sendMessage(tab.id, { type: 'save-hovered' }).catch(() => {});
   else if (command === 'story-video-username') chrome.tabs.sendMessage(tab.id, { type: 'story-video-request' }, { frameId: 0 }).catch(() => {});
   else chrome.tabs.sendMessage(tab.id, { type: 'story-shot-request' }, { frameId: 0 }).catch(() => {});
 });
@@ -744,3 +816,6 @@ chrome.runtime.onInstalled.addListener(async () => {
     }).catch(() => {});
   }
 });
+
+// ---------- Auto JPG (downloads Windows Photos can't save edits to -> JPG) ----------
+importScripts('autojpg.js');

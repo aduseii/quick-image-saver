@@ -1213,12 +1213,117 @@
     return items;
   }
 
+  // ---------- the gallery (gallery/) ----------
+  // Everything on this page that can be saved: pictures, background pictures,
+  // links to pictures, and videos (on Instagram, X and TikTok: every video the
+  // site has loaded so far, from the page helpers).
+  function* everything(root, budget) {
+    for (const el of root.querySelectorAll('*')) {
+      if (budget.left-- <= 0) return;
+      yield el;
+      if (el.shadowRoot && el !== host) yield* everything(el.shadowRoot, budget);
+    }
+  }
+
+  async function collectMedia() {
+    const items = [];
+    const seen = new Map(); // any address of an item -> the item
+    const add = (it, keys) => {
+      keys = keys.filter(Boolean);
+      const had = keys.map((k) => seen.get(k)).find(Boolean);
+      if (had) {
+        // the same picture again (another size): keep one, with the bigger numbers
+        if ((it.w || 0) * (it.h || 0) > (had.w || 0) * (had.h || 0)) { had.w = it.w; had.h = it.h; if (it.thumb) had.thumb = it.thumb; }
+        if (!it.linked) had.linked = false;
+        if (it.kind === 'video' && !had.thumb) had.thumb = it.thumb;
+      } else items.push(it);
+      for (const k of keys) if (!seen.has(k)) seen.set(k, had || it);
+    };
+    const addPicture = (cands, extra) => {
+      if (cands.length) add(Object.assign({ kind: 'image', candidates: cands, w: 0, h: 0, thumb: '' }, extra), cands.map((c) => c.url));
+    };
+
+    // videos first, so a cover picture never hides its video
+    let note = '';
+    const addVideo = (r) => add({
+      kind: 'video', name: r.name || '', w: r.width || 0, h: r.height || 0, thumb: r.thumb || '', duration: r.duration || 0,
+      candidates: r.url ? [{ url: r.url, verify: false }] : [],
+      video: { url: r.url || '', w: r.width || 0, h: r.height || 0, dash: r.dash || '', ...(r.copies ? { tiktok: r.copies } : {}) }
+    }, ['v:' + (r.name || r.url)]);
+    if (window.top === window && (IG || XSITE || TTSITE)) {
+      const res = await (IG ? igAsk : XSITE ? xAsk : ttAsk)({ list: true });
+      if (res && Array.isArray(res.list)) res.list.forEach(addVideo);
+      else note = 'refresh'; // this tab was open before the extension updated
+    }
+    let asked = 0;
+    for (const v of document.querySelectorAll('video')) {
+      const direct = directVideoSrc(v);
+      const poster = R.abs(v.getAttribute('poster'), document.baseURI) || '';
+      const size = { width: v.videoWidth || 0, height: v.videoHeight || 0, thumb: poster, duration: Number.isFinite(v.duration) ? v.duration : 0 };
+      if (IG || XSITE || TTSITE) {
+        if (!bigEnough(v) || ++asked > 12) continue;
+        try {
+          const q = await videoRequest(v);
+          const vid = q.video || {};
+          addVideo({ ...size, url: vid.url || (q.candidates[0] && q.candidates[0].url), width: vid.w || size.width, height: vid.h || size.height, dash: vid.dash, copies: vid.tiktok, name: q.name });
+        } catch (e) { /* not found: skip it */ }
+      } else if (direct) addVideo({ ...size, url: direct });
+    }
+
+    let blobs = 0;
+    for (const el of everything(document, { left: 15000 })) {
+      const tag = el.tagName;
+      if (tag === 'IMG') {
+        const r = el.getBoundingClientRect();
+        let w = el.naturalWidth || Math.round(r.width);
+        let h = el.naturalHeight || Math.round(r.height);
+        if (Math.max(w, r.width) < 40 || Math.max(h, r.height) < 40) continue;
+        let cands = R.candidatesForImg(el, document.baseURI);
+        if (cands.some((c) => c.url.startsWith('blob:'))) {
+          if (++blobs > 25) continue;
+          cands = await portable(cands, el);
+        }
+        const widest = Math.max(0, ...R.parseSrcset(el.getAttribute('srcset'), document.baseURI).map((s) => s.w));
+        if (widest > w && w) { h = Math.round(h * widest / w); w = widest; }
+        const shown = el.currentSrc || el.src || '';
+        const real = cands.filter((c) => !c.verify).pop();
+        const thumb = /^https?:/i.test(shown) ? shown : (real || cands[0] || {}).url;
+        addPicture(cands, { w, h, thumb, alt: (el.alt || '').slice(0, 120) });
+      } else if (tag === 'A') {
+        const href = R.abs(el.getAttribute('href'), document.baseURI);
+        if (href && /^https?:/i.test(href) && R.looksLikeImageUrl(href) && !/\/(wiki|File:)/.test(href)) {
+          addPicture(R.candidatesForUrl(href, document.baseURI), { thumb: href, linked: true });
+        }
+      } else if (tag !== 'VIDEO' && tag !== 'SCRIPT' && tag !== 'STYLE' && el instanceof HTMLElement) {
+        const bg = bgUrl(el);
+        if (!bg || !/^(https?|data:image)/i.test(bg)) continue;
+        const r = el.getBoundingClientRect();
+        if (r.width < 40 || r.height < 40) continue;
+        addPicture(R.candidatesForUrl(bg, document.baseURI), { thumb: bg });
+      }
+    }
+    // the picture the page offers for link previews (often the full-size lead photo)
+    if (window.top === window) {
+      for (const m of document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"]')) {
+        const u = R.abs(m.content, document.baseURI);
+        if (u && /^https?:/i.test(u)) addPicture(R.candidatesForUrl(u, document.baseURI), { thumb: u, linked: true });
+      }
+    }
+    return { items, note, host: location.hostname, url: location.href, title: document.title };
+  }
+
   const onMessage = (msg, _sender, sendResponse) => {
     if (!msg || typeof msg !== 'object') return false;
     if (msg.type === 'collect-all') {
       if (window.top !== window) return false;
       sendResponse({ items: collectAll() });
       return false;
+    }
+    if (msg.type === 'tiktok-post') { // a pasted TikTok link, opened in a background tab
+      if (window.top !== window || !TTSITE) return false;
+      const m = location.pathname.match(TT_POST);
+      ttAsk({ postId: msg.id || (m ? m[2] : ''), user: m ? m[1] : '' }).then(sendResponse, () => sendResponse(null));
+      return true;
     }
     if (msg.type === 'story-video-request') {
       if (window.top !== window) return false;
@@ -1343,5 +1448,5 @@
     if (window.__qis && window.__qis.destroy === shutDown) window.__qis = null;
   }
 
-  window.__qis = { destroy: shutDown, version: extVersion };
+  window.__qis = { destroy: shutDown, version: extVersion, collect: collectMedia };
 })();

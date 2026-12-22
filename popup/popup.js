@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: 'Saved Images', perSite: false, autoUpdate: true };
+const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: 'Saved Images', perSite: false, autoUpdate: true, convertJpg: true };
 const $ = (id) => document.getElementById(id);
 
 let items = [];
@@ -13,6 +13,7 @@ async function loadSettings() {
   $('hoverButton').checked = !!s.hoverButton;
   $('altClick').checked = !!s.altClick;
   $('perSite').checked = !!s.perSite;
+  $('convertJpg').checked = !!s.convertJpg;
   $('autoUpdate').checked = !!s.autoUpdate;
   $('buttonPosition').value = s.buttonPosition || 'outside';
   if (!$('buttonPosition').value) $('buttonPosition').value = 'outside';
@@ -21,7 +22,7 @@ async function loadSettings() {
   updatePositionRow();
 }
 
-for (const id of ['hoverButton', 'altClick', 'perSite']) {
+for (const id of ['hoverButton', 'altClick', 'perSite', 'convertJpg']) {
   $(id).addEventListener('change', (e) => {
     chrome.storage.sync.set({ [id]: e.target.checked });
     if (id === 'perSite') updatePerSiteHint();
@@ -101,6 +102,7 @@ async function loadPage() {
   }
   tabId = tab.id;
   pageUrl = tab.url;
+  $('openGallery').disabled = false;
   updatePerSiteHint();
   try {
     const res = await collect();
@@ -145,6 +147,40 @@ chrome.runtime.onMessage.addListener((msg) => {
     setLabel(`Saving ${msg.done} of ${msg.total}…`);
     $('barFill').style.width = `${Math.round((msg.done / msg.total) * 100)}%`;
   }
+});
+
+// ---------- choose what to save ----------
+$('openGallery').addEventListener('click', async () => {
+  const tab = await chrome.tabs.get(tabId);
+  await chrome.tabs.create({
+    url: chrome.runtime.getURL(`gallery/gallery.html?tab=${tab.id}`),
+    index: tab.index + 1, windowId: tab.windowId, openerTabId: tab.id
+  });
+  window.close();
+});
+
+// ---------- TikTok links ----------
+$('ttForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const links = [...new Set($('ttLink').value.split(/[\s,]+/).filter(Boolean))];
+  const status = $('ttStatus');
+  const say = (text, tone) => { status.textContent = text; status.className = `hint status ${tone || ''}`; };
+  if (!links.length) { say('Paste a TikTok link first', 'warn'); return; }
+  $('ttSave').disabled = true;
+  let saved = 0;
+  let last = null;
+  let problem = '';
+  for (let i = 0; i < links.length; i++) {
+    say(links.length > 1 ? `Saving ${i + 1} of ${links.length}…` : 'Getting the video…');
+    const res = await chrome.runtime.sendMessage({ type: 'tiktok-link', link: links[i] }).catch(() => null);
+    if (res && res.ok) { saved++; last = res; } else problem = (res && res.error) || 'Something went wrong, try again';
+  }
+  $('ttSave').disabled = false;
+  if (saved === links.length) {
+    $('ttLink').value = '';
+    say(saved > 1 ? `Saved ${saved} TikToks` : `Saved ${last.filename}${last.quality ? ` · ${last.quality}` : ''}`, 'good');
+  } else say(links.length > 1 ? `Saved ${saved} of ${links.length}. ${problem}` : problem, 'warn');
+  loadCount();
 });
 
 // ---------- counter ----------
@@ -231,6 +267,9 @@ $('openExtensions').addEventListener('click', () => {
   chrome.tabs.create({ url: navigator.userAgent.includes('Edg/') ? 'edge://extensions' : 'chrome://extensions' });
 });
 loadDuplicateNotice();
+
+// Auto JPG reads the file you downloaded; without file access it has to fetch it again.
+try { chrome.extension.isAllowedFileSchemeAccess((ok) => { $('fileAccess').hidden = !!ok; }); } catch (e) { /* ignore */ }
 
 loadSettings().then(loadUpdate);
 loadShortcut();

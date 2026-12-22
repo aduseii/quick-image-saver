@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Choose images &amp; videos</title>
+  <link rel="icon" href="../icons/icon32.png">
+  <link rel="stylesheet" href="gallery.css">
+</head>
+<body>
+  <header>
+    <div class="top">
+      <img src="../icons/icon48.png" alt="" width="28" height="28">
+      <h1 id="title">Quick Image Saver</h1>
+      <select id="scope" aria-label="Where to look">
+        <option value="tab">This page</option>
+        <option value="window">All tabs in this window</option>
+      </select>
+      <button type="button" id="rescan">Look again</button>
+      <button type="button" id="more" title="Scrolls the page for you so it loads more, then comes back here">Scroll for more</button>
+    </div>
+    <div class="filters" role="group" aria-label="Filters">
+      <div class="seg" id="kind">
+        <button type="button" data-v="all" aria-pressed="true">All</button>
+        <button type="button" data-v="image" aria-pressed="false">Images</button>
+        <button type="button" data-v="video" aria-pressed="false">Videos</button>
+      </div>
+      <label>Min width <input type="number" id="minW" min="0" step="50" inputmode="numeric"></label>
+      <label>Min height <input type="number" id="minH" min="0" step="50" inputmode="numeric"></label>
+      <label>Shape
+        <select id="shape">
+          <option value="">Any</option>
+          <option value="tall">Portrait</option>
+          <option value="wide">Landscape</option>
+          <option value="square">Square</option>
+        </select>
+      </label>
+      <label>Type
+        <select id="type">
+          <option value="">Any</option>
+          <option value="jpg">JPG</option>
+          <option value="png">PNG</option>
+          <option value="webp">WebP</option>
+          <option value="avif">AVIF</option>
+          <option value="gif">GIF</option>
+          <option value="svg">SVG</option>
+        </select>
+      </label>
+      <label>Sort
+        <select id="sort">
+          <option value="page">Page order</option>
+          <option value="big">Biggest first</option>
+        </select>
+      </label>
+      <input type="search" id="find" placeholder="Name or address contains" aria-label="Name or address contains">
+      <label class="check"><input type="checkbox" id="links"> Linked images</label>
+      <label class="size">Size <input type="range" id="tile" min="110" max="380" step="10"></label>
+    </div>
+  </header>
+
+  <p id="note" role="status" hidden></p>
+  <main id="grid" aria-label="Images and videos found"></main>
+  <p id="empty" hidden></p>
+
+  <footer>
+    <label class="check"><input type="checkbox" id="all"> <span id="allLabel">Select all</span></label>
+    <label>Subfolder <input type="text" id="sub" maxlength="80" spellcheck="false" placeholder="(none)"></label>
+    <label>Rename to <input type="text" id="prefix" maxlength="80" spellcheck="false" placeholder="(keep names)"></label>
+    <span id="status" role="status"></span>
+    <button type="button" id="save" class="primary" disabled>Save</button>
+  </footer>
+  <script src="gallery.js"></script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # Quick Image Saver
 
-Save any image from any website in its **full original quality**, **GIFs** with their animation intact, and **Instagram, X (Twitter) and TikTok videos** in their sharpest version, without right-clicking or Save As dialogs. Keeps itself up to date.
+Save any image from any website in its **full original quality**, **GIFs** with their animation intact, and **Instagram, X (Twitter) and TikTok videos** in their sharpest version, one at a time or **in bulk**, without right-clicking or Save As dialogs. Downloaded WebP, AVIF, HEIC and GIF pictures are saved as **JPG** so Windows Photos can edit them (this used to be the separate Auto JPG extension). Keeps itself up to date.
 
 ## Install (Chrome, Edge, Brave)
 
@@ -42,9 +42,27 @@ Version 1.3 gives the extension a fixed ID so the updater can find it, so it's i
 | **Keyboard** | Point at an image, GIF or video and press `Alt + Shift + S`. |
 | **Instagram story screenshot** | On a story, click the camera next to the save arrow, or press `Alt + Shift + D`. See below. |
 | **Instagram story video with username** | On a video story, click the story-video button (next to the camera), or press `Alt + Shift + V`. See below. |
+| **Choose from the page** | Click the toolbar icon, then **Choose images & videos…**, or press `Alt + Shift + A`. See below. |
 | **Whole page** | Click the toolbar icon, then **Save all images on this page** (skips icons and tiny images). |
+| **TikTok link** | Click the toolbar icon, paste one or more TikTok links, click **Save**. |
 
 Files go to `Downloads\Saved Images` by default. You can change the folder name in the popup, or turn on **A folder for each website** to sort them automatically.
+
+## Choose images & videos (save in bulk)
+
+Popup → **Choose images & videos…** (or `Alt + Shift + A`) opens a gallery of everything on the page: pictures, background pictures, pictures the page only links to, and videos. Click the ones you want and press **Save**.
+
+- **Pick quickly:** click to select, `Shift` + click for a run, `Ctrl + A` for all, `Esc` for none.
+- **Filter:** images or videos, smallest width / height, portrait / landscape / square, file type, words in the name or address. Only what's showing gets saved.
+- **Sort and size:** page order or biggest first; drag **Size** for bigger previews.
+- **Subfolder** puts this batch in its own folder. **Rename to** numbers the files: `reunion` gives `reunion_01.jpg`, `reunion_02.jpg`…
+- **All tabs in this window** gathers from every open tab at once.
+- **Scroll for more** goes back to the page, scrolls it so it loads more, and returns with what it found.
+- Each picture also has its own buttons: open, copy address, save just that one.
+
+The size under a picture is the copy the page is showing. Saving still gets the full-size original where there is one.
+
+On **Instagram, X and TikTok** the gallery lists every video the site has loaded so far, in its sharpest version. On a TikTok profile that means the whole profile, as far as you've scrolled. YouTube and other sites that only stream aren't covered.
 
 ## Instagram story screenshots
 
@@ -97,6 +115,10 @@ X streams its videos, so the file address isn't on the page. The extension reads
 
 Hover a video on TikTok (For You, Following, a profile, or an opened post), click the save arrow, or Alt + click it. It saves the sharpest copy TikTok has, **without the TikTok watermark**, with sound, named after the account and post, e.g. `samisheen_7441234567890123456.mp4`. The "Saved" message shows the quality you got (often 1080p).
 
+**A whole profile:** open it, then **Choose images & videos… → Videos**. Use **Scroll for more** to load further back.
+
+**From a link:** paste it in the popup (`tiktok.com/@name/video/…` or a short `vm.tiktok.com/…` link; several at once is fine). If TikTok shows the extension a check page instead of the post, it opens the post in a muted background tab for a moment and closes it again. Photo posts: open the post and use the gallery.
+
 How it chooses: TikTok keeps each video in several qualities and two formats. The biggest picture wins; at the same size the H.264 copy wins over H.265 (H.265 doesn't open in Canva or older Windows apps); then the one carrying more detail. The watermarked "download" copy TikTok offers is never used.
 
 TikTok streams its videos, so the extension reads the file addresses from the data TikTok has already loaded. If it hasn't seen a post yet, it reads that one post's page, the same as opening it. TikTok's file servers only answer requests that say they come from tiktok.com, so the extension adds that to its own downloads from TikTok (nothing your tabs load is changed). If a video can't be found, open the post and save again; for a tab that was open before an update, refresh it once.
@@ -119,6 +141,27 @@ Twitter keeps GIFs only as a video file. Saving one keeps that file (an `.mp4`),
 Instagram streams its videos, so the file address isn't on the page itself. The extension reads it from the data Instagram has already loaded for the post. If the post hasn't loaded that data yet, it asks Instagram for that one post, using your normal login. You need to be logged in to Instagram for this.
 
 **Other websites:** videos that play from a normal file also get the save button. Streaming sites (YouTube, Netflix and similar) are not supported.
+
+## Auto JPG (WebP, AVIF, HEIC and GIF downloads → JPG)
+
+This used to be its own extension, Auto JPG; it's now built in. The Windows 11 Photos app can only save edits back into JPG, PNG, BMP, TIFF and JPEG XR files; other pictures can only be saved with **Save a copy**. So pictures you download in those other formats are saved as JPG instead, whether you download them with Quick Image Saver, the browser, or another extension.
+
+| Type | What happens |
+|---|---|
+| **WebP**, **AVIF**, **HEIC / HEIF** (iPhone photos), still **GIF** | saved as JPG |
+| GIF / WebP / AVIF that **move** | left as they are, so they keep moving |
+| JPG, PNG, BMP, TIFF, `.jfif`, videos, documents | left exactly as they are |
+
+- The JPG gets the same name, in the same folder, and replaces the original in the downloads list, so **Open file** opens the JPG.
+- It converts the file you downloaded, so it's exactly the picture you got. If you've switched off *Allow access to file URLs* in Quick Image Saver's **Details**, it downloads the picture from the site again instead, and the popup says some pictures may stay unconverted.
+- **Disguised files** are caught: a WebP, AVIF or HEIC that a site named `.jpg` or `.png` is checked (only its first bytes are read) and converted. Real JPGs and PNGs are never touched.
+- Transparent pictures get a white background. If a picture can't be read, the original is left as it is.
+- **"Save image as" outside Downloads:** you're asked where to put the JPG.
+- Switch it off in the popup: **Auto JPG → Save WebP, AVIF, HEIC & GIF downloads as JPG**.
+
+**Had Auto JPG installed?** You can remove it in `chrome://extensions` / `edge://extensions`. Until you do, it sees that Quick Image Saver is converting and stays out of the way, so nothing is converted twice.
+
+Not converted: camera RAW files and JPEG XL, which browsers can't read.
 
 ## How it gets the full-quality version
 
@@ -153,9 +196,13 @@ src/ttvideo.js     reads TikTok data: finds every copy of each video and picks t
 src/tt-main.js     TikTok helper: notes the videos in the data TikTok loads, answers which file a video is
 src/mp4mux.js      reads and writes MP4 files; joins separate picture + sound streams (lossless)
 src/storyburn.js   puts the story header (picture, username, time) on every frame of a video
+src/autojpg.js     Auto JPG: spots WebP/AVIF/HEIC/GIF downloads and swaps in a JPG
+src/jpg-offscreen.js  Auto JPG: does the converting (in the hidden helper page)
+lib/heic-to.js     HEIC decoder (heic-to 1.6.7 / libheif, LGPL-3.0, see lib/)
 offscreen/         hidden helper page that picks the sharpest copy and joins it
 src/background.js  checks candidates, downloads, checks for updates
-popup/             toolbar popup (settings, save all, updates)
+gallery/           the page for choosing images and videos to save in bulk
+popup/             toolbar popup (settings, save all, TikTok links, updates)
 icons/             toolbar icons
 updater/           auto-update helper (Windows PowerShell, started by the extension)
 Turn on auto-update.bat   one-time setup for auto-update

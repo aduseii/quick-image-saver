@@ -68,3 +68,18 @@ test('reads page data out of TikTok HTML', () => {
   const items = T.collect(T.pageDataFromHtml(html));
   assert.equal(items[0].id, ID);
 });
+
+test('lists a profile page\u2019s own videos for the gallery, everything elsewhere', () => {
+  const items = T.collect({ itemList: [itemStruct, { ...itemStruct, id: '7440000000000000001', author: { uniqueId: 'other' } }] });
+  assert.deepEqual(T.listAll(items, '/@SamiSheen').map((r) => r.name), [`samisheen_${ID}`]);
+  assert.equal(T.listAll(items, '/foryou').length, 2);
+  assert.match(T.listAll(items, '/foryou')[0].thumb, /COVERkey/);
+});
+
+test('reads TikTok links, and only TikTok links', () => {
+  assert.deepEqual(T.parseLink(`www.tiktok.com/@samisheen/video/${ID}?x=1`), { url: `https://www.tiktok.com/@samisheen/video/${ID}?x=1`, id: ID, user: 'samisheen', photo: false });
+  assert.equal(T.parseLink('https://vm.tiktok.com/ZMabc/').id, '');
+  assert.equal(T.parseLink(`https://www.tiktok.com/@a/photo/${ID}`).photo, true);
+  assert.equal(T.parseLink('https://tiktok.com.evil.example/@a/video/7441234567890123456'), null);
+  assert.equal(T.parseLink('hello there'), null);
+});

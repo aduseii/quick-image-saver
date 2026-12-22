@@ -10,7 +10,7 @@
     <img class="logo" src="../icons/icon48.png" alt="" width="30" height="30">
     <div>
       <h1>Quick Image Saver</h1>
-      <p class="sub">Full-size images, GIFs, Instagram, X &amp; TikTok videos</p>
+      <p class="sub">Full-size images, GIFs, Instagram, X &amp; TikTok videos · Auto JPG</p>
     </div>
   </header>
 
@@ -19,11 +19,24 @@
     <button type="button" class="link" id="openExtensions">Open extensions</button>
   </div>
 
-  <button id="saveAll" class="primary" type="button" disabled>
+  <button id="openGallery" class="primary" type="button" disabled>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13.5 17l2.2 2.2 4.3-4.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Choose images &amp; videos…</span>
+  </button>
+  <button id="saveAll" class="primary second" type="button" disabled>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <span id="saveAllLabel">Looking for images…</span>
   </button>
   <div class="bar" id="bar" hidden><div id="barFill"></div></div>
+
+  <section>
+    <h2>TikTok link</h2>
+    <form class="folder" id="ttForm">
+      <input type="text" id="ttLink" spellcheck="false" autocomplete="off" aria-label="TikTok link" placeholder="Paste a TikTok link">
+      <button type="submit" class="inline" id="ttSave">Save</button>
+    </form>
+    <p class="hint status" id="ttStatus" role="status">Saves the video without the watermark. Paste several to save them all.</p>
+  </section>
 
   <section>
     <h2>Ways to save</h2>
@@ -87,6 +100,18 @@
       </span>
       <input type="checkbox" class="switch" id="perSite">
     </label>
+  </section>
+
+  <section>
+    <h2>Auto JPG</h2>
+    <label class="row">
+      <span class="text">
+        <span class="name">Save WebP, AVIF, HEIC &amp; GIF downloads as JPG</span>
+        <span class="hint">So you can edit and save them in Windows Photos. Moving GIFs stay as they are.</span>
+      </span>
+      <input type="checkbox" class="switch" id="convertJpg">
+    </label>
+    <p class="hint warn" id="fileAccess" hidden>Some pictures may stay unconverted. On the extensions page, open Quick Image Saver’s <b>Details</b> and turn on <b>Allow access to file URLs</b>.</p>
   </section>
 
   <section>

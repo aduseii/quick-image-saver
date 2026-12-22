@@ -7,7 +7,7 @@
  * data; it never changes how TikTok works.
  *
  * The extension's content script talks to it through two DOM events:
- *   "qis:tt-req"  { v, id, postId?, user?, src?, poster?, duration? }
+ *   "qis:tt-req"  { v, id, postId?, user?, src?, poster?, duration? }   or { v, id, list: true }
  *   "qis:tt-res"  { v, id, ack?, result? }
  */
 (() => {
@@ -114,6 +114,7 @@
 
   async function resolve(req) {
     scanStart();
+    if (req.list) return { list: T.listAll([...items.values()], location.pathname) };
     const ask = { id: str(req.postId), src: str(req.src), poster: str(req.poster), duration: +req.duration || 0, user: str(req.user) };
     let found = T.pick([...items.values()], ask);
     if (!found && ask.id) {

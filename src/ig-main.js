@@ -31,6 +31,12 @@
   const str = (v) => (v == null ? '' : String(v));
   const num = (v) => (Number.isFinite(+v) ? +v : 0);
 
+  function thumbOf(o) {
+    const c = o.image_versions2 && Array.isArray(o.image_versions2.candidates) ? o.image_versions2.candidates.filter((x) => x && x.url) : [];
+    const fit = c.filter((x) => num(x.width) >= 240).sort((a, b) => a.width - b.width)[0] || c[0];
+    return str((fit && fit.url) || o.thumbnail_src || o.display_url || '');
+  }
+
   function makeEntry(o) {
     const pk = str(o.pk || (o.id != null && String(o.id).split('_')[0]) || '');
     const code = str(o.code || o.shortcode || '');
@@ -58,6 +64,7 @@
       h: num(o.original_height || d.height),
       versions,
       dash,
+      thumb: thumbOf(o),
       children: null
     };
     let kids = null;
@@ -100,7 +107,9 @@
     const key = e.pk || 'code:' + e.code;
     const prev = entries.get(key);
     entries.delete(key); // re-insert so the newest data sits last
-    entries.set(key, merge(prev, e));
+    const next = merge(prev, e);
+    next.pages = ((prev && prev.pages) || []).filter((p) => p !== location.pathname).slice(-9).concat(location.pathname);
+    entries.set(key, next);
     if (e.code) codeIndex.set(e.code, key);
     if (e.children) {
       for (const c of e.children) if (isVid(c) && c.pk) record(c);
@@ -293,8 +302,28 @@
     return `${user}_${code}${part}`;
   }
 
+  // Every video for the gallery: those loaded on this page (or all, if there are none).
+  function list() {
+    const all = [...entries.values()].filter((e) => !e.parentCode); // slides come with their post
+    const here = all.filter((e) => e.pages && e.pages.includes(location.pathname));
+    const story = /^\/stories\//.test(location.pathname);
+    const out = [];
+    for (const e of here.length ? here : all) {
+      for (const v of e.children ? e.children.filter(isVid) : isVid(e) ? [e] : []) {
+        const b = bestUrl(v);
+        if (!b && !v.dash) continue;
+        out.push({
+          url: b ? b.url : '', width: (b && b.w) || v.w, height: (b && b.h) || v.h, dash: v.dash || '',
+          name: fileName(v, { story }), thumb: v.thumb || e.thumb, duration: v.duration
+        });
+      }
+    }
+    return out;
+  }
+
   async function resolve(req) {
     scanPageData();
+    if (req.list) return { list: list() };
     let entry = lookup(req);
     if (!hasVideo(entry)) {
       if (req.highlight) await fetchHighlight(req.highlight);

@@ -26,6 +26,8 @@
   function remember(list) {
     for (const it of list) {
       const k = (it.tweetId || '?') + '|' + it.key;
+      const had = items.get(k);
+      it.pages = ((had && had.pages) || []).filter((p) => p !== location.pathname).slice(-9).concat(location.pathname);
       items.delete(k); // newest data sits last
       items.set(k, it);
     }
@@ -92,8 +94,20 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', scanStart, { once: true });
   else scanStart();
 
+  // Every video for the gallery: those loaded on this page (X swaps pages without
+  // reloading, so older ones from other pages are left out unless there's nothing else).
+  function list() {
+    const all = [...items.values()];
+    const here = all.filter((i) => i.pages && i.pages.includes(location.pathname));
+    return (here.length ? here : all).map((i) => {
+      const r = X.result(i, {});
+      return r && Object.assign(r, { thumb: i.thumb, duration: i.duration });
+    }).filter(Boolean);
+  }
+
   function resolve(req) {
     scanStart();
+    if (req.list) return { list: list() };
     const found = X.pick([...items.values()], req);
     return found ? X.result(found, req) : null;
   }

@@ -163,3 +163,16 @@ footer {
   color: var(--muted); font-size: 12px; text-align: center;
 }
 footer:empty { display: none; }
+
+.primary.second { margin-top: 8px; background: transparent; color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.primary.second:hover:not(:disabled) { background: var(--panel); }
+.primary.second.done { background: #16a34a; color: #fff; box-shadow: none; }
+.folder #ttLink { padding-left: 10px; font-weight: 450; }
+.inline {
+  flex: none; align-self: stretch; padding: 0 14px; border: 0; border-left: 1px solid var(--line);
+  background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer;
+}
+.inline:hover:not(:disabled) { background: var(--accent); color: #fff; }
+.inline:disabled { color: var(--muted); cursor: default; }
+.inline:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.status { margin: 6px 0 0; overflow-wrap: anywhere; }

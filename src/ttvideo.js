@@ -86,6 +86,14 @@
     return keys;
   }
 
+  function coverUrl(video) {
+    for (const k of ['cover', 'originCover', 'dynamicCover']) {
+      const u = safeUrl(typeof video[k] === 'string' ? video[k] : urlList(video[k])[0]);
+      if (u) return u;
+    }
+    return '';
+  }
+
   function makeItem(node) {
     const video = node.video;
     const variants = variantsOf(video);
@@ -100,6 +108,7 @@
       h: num(video.height),
       keys: [...keys],
       covers: coverKeys(video),
+      cover: coverUrl(video),
       variants
     };
   }
@@ -185,6 +194,28 @@
     };
   }
 
+  // Every known post for the gallery; on a profile page, only that account's.
+  function listAll(items, path) {
+    const m = str(path).match(/^\/@([^/?#]+)\/?$/);
+    let who = m ? m[1] : '';
+    try { who = decodeURIComponent(who); } catch (e) { /* keep raw */ }
+    who = who.toLowerCase();
+    return items
+      .filter((i) => !who || i.user.toLowerCase() === who)
+      .map((i) => { const r = result(i, {}); return r && Object.assign(r, { thumb: i.cover, duration: i.duration }); })
+      .filter(Boolean);
+  }
+
+  // The post a link points to: { id, user }, or null. Short links (vm.tiktok.com/...) have no id yet.
+  function parseLink(link) {
+    let u;
+    try { u = new URL(/^https?:\/\//i.test(str(link)) ? link : `https://${link}`); } catch (e) { return null; }
+    if (!/(^|\.)tiktok\.com$/i.test(u.hostname)) return null;
+    u.protocol = 'https:';
+    const m = u.pathname.match(/\/@([^/]*)\/(video|photo)\/(\d{8,25})/) || u.pathname.match(/\/(?:v|embed(?:\/v2)?|player\/v1)\/()()(\d{8,25})/);
+    return { url: u.href, id: m ? m[3] : '', user: m ? m[1] : '', photo: !!(m && m[2] === 'photo') };
+  }
+
   // Data TikTok puts in the page it serves (a post opened from a link).
   function pageData(doc) {
     const out = [];
@@ -207,7 +238,7 @@
     return out;
   }
 
-  const api = { fileKey, collect, rank, pick, fileName, result, pageData, pageDataFromHtml, safeUrl };
+  const api = { fileKey, collect, rank, pick, fileName, result, listAll, parseLink, pageData, pageDataFromHtml, safeUrl };
   globalThis.QISTT = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();
