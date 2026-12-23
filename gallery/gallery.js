@@ -72,7 +72,15 @@ function addAll(found) {
   let added = 0;
   for (const it of found) {
     const keys = it.kind === 'video' ? ['v:' + (it.name || urlOf(it))] : it.candidates.map((c) => c.url);
-    if (keys.some((k) => byKey.has(k))) continue;
+    const had = keys.map((k) => byKey.get(k)).find(Boolean);
+    if (had) { // known already: just take over any new addresses
+      if (it.kind === 'image' && had.kind === 'image') {
+        const more = it.candidates.filter((c) => !had.candidates.some((x) => x.url === c.url)).map((c) => ({ url: c.url, verify: true }));
+        had.candidates = [...had.candidates, ...more].slice(0, 24);
+        for (const k of keys) if (!byKey.has(k)) byKey.set(k, had);
+      }
+      continue;
+    }
     for (const k of keys) byKey.set(k, it);
     it.ext = typeOf(it);
     it.on = false;
@@ -96,7 +104,8 @@ async function targets() {
 let looking = 0;
 async function scan() {
   const run = ++looking;
-  items = []; byKey = new Map(); anchor = null;
+  items = []; byKey = new Map(); anchor = null; hiddenCopies = 0;
+  if (!saving) $('status').textContent = '';
   $('grid').textContent = '';
   say('');
   $('empty').hidden = false;
@@ -122,6 +131,7 @@ async function scan() {
   if (stale) say('Some videos may be missing: refresh the page, then press Look again.');
   else if (blocked.length) say(tabs.length === 1 ? 'The browser doesn’t allow saving from this page.' : `${blocked.length} tab${blocked.length === 1 ? '' : 's'} couldn’t be read.`);
   apply();
+  hideSmallerCopies();
 }
 
 // Sites like TikTok and Instagram load more as you scroll, and only while the
@@ -162,7 +172,76 @@ async function scrollForMore() {
   await chrome.tabs.update(me.id, { active: true }).catch(() => {});
   $('more').disabled = $('rescan').disabled = false;
   apply();
+  hideSmallerCopies();
   $('status').textContent = added ? `Found ${added} more` : 'Nothing new turned up';
+}
+
+// ---------- one tile per photo ----------
+// Pages often hold the same photo in several sizes. Each picture is shrunk to
+// 16 x 16 dots and compared: same dots, same shape, different size = same photo.
+// Only the biggest stays, and it takes over the others' addresses, so saving can
+// still choose among all of them. Same-size lookalikes (burst photos) are kept apart.
+const DOTS = 16;
+let hiddenCopies = 0;
+
+async function dotsOf(it) {
+  const blob = await (await fetch(it.thumb, { credentials: 'include' })).blob();
+  const bmp = await createImageBitmap(blob);
+  const { width: w, height: h } = bmp;
+  bmp.close();
+  // shrinking in two steps keeps big and small copies comparable
+  const mid = await createImageBitmap(blob, { resizeWidth: 128, resizeHeight: 128, resizeQuality: 'high' });
+  const small = await createImageBitmap(mid, { resizeWidth: DOTS, resizeHeight: DOTS, resizeQuality: 'high' });
+  const g = new OffscreenCanvas(DOTS, DOTS).getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, DOTS, DOTS);
+  g.drawImage(small, 0, 0);
+  mid.close(); small.close();
+  const px = g.getImageData(0, 0, DOTS, DOTS).data;
+  let lo = 255; let hi = 0;
+  for (let i = 0; i < px.length; i += 4) { lo = Math.min(lo, px[i + 1]); hi = Math.max(hi, px[i + 1]); }
+  return { px, w, h, flat: hi - lo < 24 }; // plain colours say nothing about being the same photo
+}
+
+function samePhoto(a, b) {
+  if (a.flat || b.flat || Math.abs((a.w / a.h) / (b.w / b.h) - 1) > 0.03) return false;
+  let sum = 0;
+  for (let i = 0; i < a.px.length; i++) {
+    const d = Math.abs(a.px[i] - b.px[i]);
+    if (d > 26) return false;
+    sum += d;
+  }
+  return sum / (a.px.length * 0.75) < 4;
+}
+
+let compared = Promise.resolve();
+function hideSmallerCopies() {
+  compared = compared.then(async () => {
+    const list = items;
+    const todo = list.filter((i) => i.kind === 'image' && i.thumb && !i.dots && !i.dotsTried).slice(0, 800);
+    const queue = todo.slice();
+    await Promise.all(Array.from({ length: 6 }, async () => {
+      while (queue.length) {
+        const it = queue.shift();
+        it.dotsTried = true;
+        try { it.dots = await dotsOf(it); if (!it.w) { it.w = it.dots.w; it.h = it.dots.h; refreshTile(it); } } catch (e) { /* can't compare this one */ }
+      }
+    }));
+    if (list !== items) return; // looked again meanwhile
+    const kept = [];
+    const width = (i) => i.w || i.dots.w;
+    for (const it of items.filter((i) => i.dots && !i.dead).sort((a, b) => width(b) - width(a))) {
+      const big = kept.find((k) => width(it) < width(k) * 0.97 && samePhoto(k.dots, it.dots));
+      if (!big || it.state || big.state === 'busy') { kept.push(it); continue; }
+      it.dead = true;
+      hiddenCopies++;
+      if (it.on) { big.on = true; refreshTile(big); }
+      if (!it.linked) big.linked = false;
+      const add = it.candidates.filter((c) => !big.candidates.some((x) => x.url === c.url)).map((c) => ({ url: c.url, verify: true }));
+      big.candidates = [...big.candidates, ...add].slice(0, 24);
+    }
+    apply();
+    if (hiddenCopies && !saving) $('status').textContent = `${hiddenCopies} smaller cop${hiddenCopies === 1 ? 'y' : 'ies'} hidden`;
+  }).catch(() => {});
 }
 
 // ---------- tiles ----------
@@ -316,7 +395,7 @@ async function saveOne(it, name) {
   }).catch((e) => ({ ok: false, error: String((e && e.message) || e) }));
   const ok = !!(res && res.ok);
   it.state = ok ? 'saved' : 'failed';
-  it.quality = ok && it.kind === 'video' ? res.quality || '' : '';
+  it.quality = ok ? res.quality || '' : '';
   it.error = ok ? '' : (res && res.error) || 'Couldn’t save';
   if (ok) it.on = false; // what's left selected is what still needs saving
   refreshTile(it);

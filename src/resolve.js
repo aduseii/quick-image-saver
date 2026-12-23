@@ -9,7 +9,7 @@
   'use strict';
 
   const IMAGE_EXT_RE = /\.(jpe?g|jfif|pjpeg|png|apng|gif|webp|avif|bmp|svg|tiff?|heic|heif|ico)$/i;
-  const MAX_CANDIDATES = 10;
+  const MAX_CANDIDATES = 16;
 
   function abs(url, base) {
     if (url == null) return null;
@@ -283,8 +283,10 @@
           c.pathname = m[1];
           c.searchParams.set('format', m[2].toLowerCase().replace('jpeg', 'jpg'));
         }
-        c.searchParams.set('name', 'orig');
-        add(c.href);
+        const webp = c.searchParams.get('format') === 'webp';
+        if (webp) c.searchParams.set('format', 'jpg'); // webp is a re-made copy; the upload is usually a jpg
+        for (const name of ['orig', '4096x4096']) { c.searchParams.set('name', name); add(c.href); }
+        if (webp) { c.searchParams.set('format', 'webp'); c.searchParams.set('name', 'orig'); add(c.href); }
       }
       if (/^\/profile_images\//.test(path)) {
         add(u.origin + path.replace(/_(normal|bigger|mini|x96|200x200|400x400)(\.\w+)$/, '$2'));
@@ -296,6 +298,8 @@
       const m = path.match(/^\/(\d+)x(\d*)\/(.+)$/);
       if (m) {
         add(`${u.origin}/originals/${m[3]}`);
+        // the original can be another file type than the copy on the page
+        for (const ext of ['jpg', 'png', 'webp']) add(`${u.origin}/originals/${m[3].replace(/\.\w+$/, '.' + ext)}`);
         if (+m[1] < 736) add(`${u.origin}/736x/${m[3]}`);
       }
     }
@@ -361,9 +365,24 @@
     }
 
     // Cloudinary transformations
-    if (host === 'res.cloudinary.com') {
-      const m = path.match(/^(\/[^/]+\/image\/(?:upload|fetch))\/((?:[a-z]{1,3}_[^/]+\/)+)(.+)$/);
+    if (/\/image\/(?:upload|fetch)\//.test(path)) { // also on sites' own addresses (NBC and others)
+      const m = path.match(/^((?:\/[^/]+)?\/image\/(?:upload|fetch))\/((?:[a-z]{1,3}_[^/]+\/)+)(.+)$/);
       if (m) add(u.origin + m[1] + '/' + m[3]);
+    }
+
+    // TMDB, TVmaze, Fandom, Wix, Squarespace
+    if (/(^|\.)(tmdb\.org|themoviedb\.org)$/.test(host)) add(u.origin + path.replace(/^\/t\/p\/[^/]+\//, '/t/p/original/'));
+    if (host === 'static.tvmaze.com') add(u.origin + path.replace(/\/uploads\/images\/(?!original_untouched)[^/]+\//, '/uploads/images/original_untouched/'));
+    if (/(^|\.)wikia\.nocookie\.net$/.test(host)) {
+      const c = new URL(u.origin + path.replace(/(\/revision\/latest)\/.*$/, '$1') + u.search);
+      add(c.href);
+      c.searchParams.set('format', 'original'); // without it Fandom answers with a WebP copy
+      add(c.href);
+    }
+    if (host === 'static.wixstatic.com') add(u.origin + path.replace(/^(\/media\/[^/]+)\/v1\/.*$/, '$1'));
+    if (/^\d+w$/i.test(u.searchParams.get('format') || '')) {
+      const c = new URL(u.href);
+      for (const v of ['original', '2500w']) { c.searchParams.set('format', v); add(c.href); }
     }
 
     // Jetpack / WordPress.com image CDN (i0.wp.com/example.com/pic.jpg)
@@ -416,6 +435,14 @@
     if (link) {
       const href = abs(link.getAttribute('href'), base);
       if (href && looksLikeImageUrl(href)) push(href, true);
+      // Google and Bing image results carry the real picture's address in the link
+      try {
+        const q = new URL(href);
+        if (/(^|\.)(google\.[a-z.]+|bing\.com)$/i.test(q.hostname)) {
+          const real = q.searchParams.get('imgurl') || q.searchParams.get('mediaurl');
+          if (real && /^https?:/i.test(real)) push(real, true);
+        }
+      } catch (e) { /* no link */ }
     }
 
     // 2. Attributes sites use to point at the full-size file

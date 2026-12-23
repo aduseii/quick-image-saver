@@ -834,6 +834,27 @@
     return R.candidatesForUrl(found.url, document.baseURI);
   }
 
+  function postCode(el) { // the Instagram post a photo belongs to
+    const a = el.closest && el.closest('a[href]');
+    const m = a && (a.getAttribute('href') || '').match(POST_LINK);
+    return m ? m[1] : igContext(el).code || '';
+  }
+
+  // Instagram: put the largest copy of each photo (known to the page helper) in front.
+  // lists: one candidate list per photo. el: the photo itself, when saving just one.
+  async function withLargestIg(lists, el) {
+    if (!IG) return lists;
+    const urls = lists.flat().map((c) => c.url).filter((u) => /^https?:/i.test(u));
+    if (!urls.length) return lists;
+    const ask = igAsk({ photos: [...new Set(urls)], code: (el && postCode(el)) || '' });
+    const res = await Promise.race([ask, new Promise((r) => setTimeout(r, 6000, null))]);
+    if (!res || !res.photos) return lists;
+    return lists.map((cands) => {
+      const best = cands.map((c) => res.photos[c.url]).find(Boolean);
+      return best && !cands.some((c) => c.url === best) ? [{ url: best, verify: true }, ...cands] : cands;
+    });
+  }
+
   async function save(found) {
     if (!alive()) {
       toast('Quick Image Saver was updated — <b>refresh this page</b> to keep saving.', true);
@@ -853,10 +874,13 @@
         video = req.video || null;
       } else {
         candidates = await portable(candidatesFor(found), found.kind === 'img' ? found.el : null);
+        [candidates] = await withLargestIg([candidates], found.el);
       }
       if (!candidates.length && !(video && (video.dash || video.tiktok))) throw new Error('No image address found');
       if (video && (video.dash || video.tiktok)) {
         slowTimer = setTimeout(() => toast('Getting the best quality…', false, 'wait'), 900);
+      } else if (found.kind !== 'video' && !isGifTarget(found)) {
+        slowTimer = setTimeout(() => toast('Finding the largest version…', false, 'wait'), 900);
       } else if (isGifTarget(found)) {
         slowTimer = setTimeout(() => toast('Getting the full GIF…', false, 'wait'), 900);
       }
@@ -1235,6 +1259,10 @@
         // the same picture again (another size): keep one, with the bigger numbers
         if ((it.w || 0) * (it.h || 0) > (had.w || 0) * (had.h || 0)) { had.w = it.w; had.h = it.h; if (it.thumb) had.thumb = it.thumb; }
         if (!it.linked) had.linked = false;
+        if (it.kind === 'image' && had.kind === 'image') { // keep every address: the largest is chosen on saving
+          const more = it.candidates.filter((c) => !had.candidates.some((x) => x.url === c.url)).map((c) => ({ url: c.url, verify: true }));
+          had.candidates = [...had.candidates, ...more].slice(0, 24);
+        }
         if (it.kind === 'video' && !had.thumb) had.thumb = it.thumb;
       } else items.push(it);
       for (const k of keys) if (!seen.has(k)) seen.set(k, had || it);
@@ -1309,6 +1337,8 @@
         if (u && /^https?:/i.test(u)) addPicture(R.candidatesForUrl(u, document.baseURI), { thumb: u, linked: true });
       }
     }
+    const pics = items.filter((i) => i.kind === 'image');
+    (await withLargestIg(pics.map((i) => i.candidates))).forEach((c, n) => { pics[n].candidates = c; });
     return { items, note, host: location.hostname, url: location.href, title: document.title };
   }
 
@@ -1316,7 +1346,9 @@
     if (!msg || typeof msg !== 'object') return false;
     if (msg.type === 'collect-all') {
       if (window.top !== window) return false;
-      sendResponse({ items: collectAll() });
+      const lists = collectAll();
+      withLargestIg(lists).then((items) => sendResponse({ items }), () => sendResponse({ items: lists }));
+      if (IG) return true;
       return false;
     }
     if (msg.type === 'tiktok-post') { // a pasted TikTok link, opened in a background tab

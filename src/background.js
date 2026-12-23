@@ -6,10 +6,11 @@
  */
 'use strict';
 
-importScripts('resolve.js', 'xvideo.js', 'ttvideo.js');
+importScripts('resolve.js', 'xvideo.js', 'ttvideo.js', 'imagesize.js');
 const QIS = globalThis.QIS;
 const QISX = globalThis.QISX;
 const QISTT = globalThis.QISTT;
+const QISSIZE = globalThis.QISSIZE;
 
 const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true };
 
@@ -84,7 +85,69 @@ async function fetchExactGif(url) {
   }
 }
 
-async function choose(candidates) {
+// Look at one copy of a picture: does it exist, what is it, and how big is it really?
+// Reads only the start of the file, up to where the size is written.
+async function measure(c) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 6000);
+  const out = { url: c.url, verify: !!c.verify, ok: false, type: '', w: 0, h: 0, bytes: 0 };
+  try {
+    const opts = { credentials: 'include', redirect: 'follow', signal: ctl.signal, cache: 'no-cache' };
+    let res = await fetch(c.url, { ...opts, headers: { Accept: ACCEPT, Range: 'bytes=0-262143' } });
+    if (!res.ok && [400, 403, 405, 416, 501].includes(res.status)) { // some servers don't do partial files
+      try { res.body && res.body.cancel(); } catch (e) { /* ignore */ }
+      res = await fetch(c.url, { ...opts, headers: { Accept: ACCEPT } });
+    }
+    out.type = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+    out.ok = isMediaResponse({ ok: res.ok, type: out.type }, c.url);
+    const total = (res.headers.get('content-range') || '').match(/\/(\d+)$/);
+    out.bytes = +(total ? total[1] : res.headers.get('content-length')) || 0;
+    if (!out.ok || !res.body) return out;
+    const reader = res.body.getReader();
+    let buf = new Uint8Array(0);
+    let looked = 0;
+    while (buf.length < 1048576) {
+      const { done, value } = await reader.read();
+      if (value) {
+        const next = new Uint8Array(buf.length + value.length);
+        next.set(buf); next.set(value, buf.length);
+        buf = next;
+      }
+      if (done || buf.length - looked > 16384 || !looked) {
+        looked = buf.length;
+        const s = QISSIZE.imageSize(buf);
+        if (s) { out.w = s.w; out.h = s.h; break; }
+      }
+      if (done) break;
+    }
+    reader.cancel().catch(() => {});
+  } catch (e) { /* unreachable or too slow: the others decide */ } finally {
+    clearTimeout(timer);
+  }
+  return out;
+}
+
+// Which copy to save. For pictures: measure every copy we know of, all at once, and
+// take the one with the most pixels. GIFs, videos and anything that can't be measured
+// go through the list in order instead (chooseInOrder).
+async function choose(candidates, kind) {
+  const list = [];
+  for (const c of candidates) {
+    if (c && typeof c.url === 'string' && /^(https?:|data:image\/)/i.test(c.url) && !list.some((x) => x.url === c.url)) list.push(c);
+  }
+  const moving = (u) => QIS.isGifUrl(u) || /^data:image\/gif/i.test(u) || /\.(mp4|webm|mov|m4v)$/i.test(safePath(u));
+  if (kind !== 'video' && list.length && !list.some((c) => moving(c.url))) {
+    const copies = await Promise.all(list.map(measure));
+    const good = copies.filter((c) => c.ok);
+    if (!good.some((c) => c.type === 'image/gif' || c.type.startsWith('video/'))) {
+      const best = good.find((c) => c.type === 'image/svg+xml') || QISSIZE.largest(good); // SVG is sharp at any size
+      if (best) return { url: best.url, type: best.type, sourceUrl: best.url, w: best.w, h: best.h };
+    }
+  }
+  return chooseInOrder(candidates);
+}
+
+async function chooseInOrder(candidates) {
   let fallback = null;
   const seen = new Set();
   for (const c of candidates) {
@@ -217,7 +280,7 @@ async function saveOne(candidates, pageUrl, settings, seen, opts) {
   opts = opts || {};
   const kind = opts.kind === 'video' ? 'video' : 'image';
   const list = Array.isArray(candidates) ? candidates : [];
-  const pick = await choose(list);
+  const pick = await choose(list, kind);
   if (!pick) return { ok: false, error: `Could not find a downloadable ${kind} here` };
   const savedUrl = pick.sourceUrl || pick.url;
   if (seen) {
@@ -230,7 +293,7 @@ async function saveOne(candidates, pageUrl, settings, seen, opts) {
   const folder = folderFor(settings, pageUrl);
   const id = await download(pick.url, folder ? `${folder}/${file}` : file, gifSave ? 'gif' : kind);
   if (pick.exact) pendingBlobs.set(id, pick.url);
-  return { ok: true, filename: file, url: savedUrl, quality: gifSave ? 'original' : undefined };
+  return { ok: true, filename: file, url: savedUrl, quality: gifSave ? 'original' : pick.w ? `${pick.w} × ${pick.h}` : undefined };
 }
 
 // 2.0.1: files go straight into Downloads. Earlier versions stored a "Saved Images"

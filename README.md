@@ -60,6 +60,8 @@ Popup → **Choose images & videos…** (or `Alt + Shift + A`) opens a gallery o
 - **Scroll for more** goes back to the page, scrolls it so it loads more, and returns with what it found.
 - Each picture also has its own buttons: open, copy address, save just that one.
 
+**One tile per photo:** when a page holds the same photo in several sizes, only the biggest is shown.
+
 The size under a picture is the copy the page is showing. Saving still gets the full-size original where there is one.
 
 On **Instagram, X and TikTok** the gallery lists every video the site has loaded so far, in its sharpest version. On a TikTok profile that means the whole profile, as far as you've scrolled. YouTube and other sites that only stream aren't covered.
@@ -165,14 +167,15 @@ Not converted: camera RAW files and JPEG XL, which browsers can't read.
 
 ## How it gets the full-quality version
 
-Pages usually show a smaller copy of an image. Before downloading, the extension checks for a bigger one:
+Pages usually show a smaller copy of an image. When you save, the extension gathers every copy it can find or work out, **measures the real size of each** (reading only the start of each file) and downloads **the one with the most pixels**. If two are the same size, it takes the heavier, less compressed file. Where it looks:
 
 - the largest size listed in the image's `srcset` / `<picture>` sources
-- a link around the image pointing to the full-size file (galleries, lightboxes)
+- a link around the image pointing to the full-size file (galleries, lightboxes), and the real picture behind Google and Bing image results
+- on Instagram: the largest copy in Instagram's own data, not the one sized for your screen
 - lazy-load and "zoom" attributes (`data-src`, `data-orig-file`, `data-zoom-image`, ...)
-- known thumbnail patterns: X/Twitter (`name=orig`), Pinterest (`/originals/`), Reddit (`i.redd.it`), Wikipedia/Wikimedia, Google/Blogger (`=s0`), YouTube (`maxresdefault`), Imgur, Amazon, Etsy, eBay, Medium, Shopify, Cloudinary, Substack, Unsplash, Next.js, Cloudflare, Jetpack, WordPress (`-300x200`, `-scaled`) and generic `?w=…&q=…` resize parameters
+- known thumbnail patterns: X/Twitter (`name=orig`), Pinterest (`/originals/`), Reddit (`i.redd.it`), Wikipedia/Wikimedia, Google/Blogger (`=s0`), YouTube (`maxresdefault`), Imgur, Amazon, Etsy, eBay, Medium, Shopify, Cloudinary, Substack, TMDB, TVmaze, Fandom, NBC, Wix, Squarespace, Unsplash, Next.js, Cloudflare, Jetpack, WordPress (`-300x200`, `-scaled`) and generic `?w=…&q=…` resize parameters
 
-Every guess is checked with the website first. If the bigger version doesn't exist, it falls back to the image you see, so a save never fails because of a wrong guess. Files are named by their real format (a "photo.jpg" that is actually WebP is saved as `photo.webp`).
+The message after saving shows the size you got. If a bigger version doesn't exist, it falls back to the image you see, so a save never fails because of a wrong guess. Files are named by their real format (a "photo.jpg" that is actually WebP is saved as `photo.webp`).
 
 ## Tips
 
@@ -188,6 +191,7 @@ Every guess is checked with the website first. If the bigger version doesn't exi
 ```
 manifest.json      extension definition
 src/resolve.js     finds the highest-quality URL for an image or GIF
+src/imagesize.js   reads a picture's real size from its first bytes, picks the largest copy
 src/content.js     hover button, Alt+click, shortcut, toast messages
 src/ig-main.js     Instagram helper: finds the video file for a post/reel/story
 src/xvideo.js      reads X (Twitter) data: finds every video's MP4 copies and picks the sharpest
