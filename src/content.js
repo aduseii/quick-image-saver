@@ -21,6 +21,7 @@
   const POSITIONS = ['outside', 'top-left', 'top-right', 'bottom-left', 'bottom-right'];
   const settings = { hoverButton: true, altClick: true, buttonPosition: 'outside' };
   const cleanups = [];
+  const wired = []; // page-wide listeners, see heartbeat()
 
   // Every listener first checks that this copy still belongs to the running
   // extension. After an update, pages that were open keep the old copy of this
@@ -32,6 +33,7 @@
       return fn.call(this, e);
     };
     target.addEventListener(type, guarded, opts);
+    if (target === window || target === document) wired.push([target, type, guarded, opts]);
     cleanups.push(() => target.removeEventListener(type, guarded, opts));
   };
 
@@ -150,8 +152,20 @@
   const toastDot = shadow.querySelector('.dot');
   const toastMsg = shadow.querySelector('.msg');
 
-  function mount() {
-    if (!host.isConnected) (document.documentElement || document.body).appendChild(host);
+  // Pop-up photo viewers (<dialog>, full screen) lie above everything else on the
+  // page, so for a picture in one of those the button has to live inside it.
+  function layerOf(el) {
+    try {
+      const full = document.fullscreenElement;
+      if (full && (!el || full.contains(el)) && !/^(IMG|VIDEO|IFRAME)$/.test(full.tagName)) return full;
+      const pop = el && el.closest && el.closest('dialog:modal, :popover-open');
+      if (pop) return pop;
+    } catch (e) { /* older browser */ }
+    return document.documentElement;
+  }
+  function mount(el) {
+    const layer = el ? layerOf(el) : host.isConnected ? host.parentNode : document.documentElement;
+    if (layer && (!host.isConnected || host.parentNode !== layer)) layer.appendChild(host);
   }
 
   // ---------- finding the image under the pointer ----------
@@ -223,7 +237,7 @@
       if (tag === 'svg' || tag === 'SVG' || tag === 'VIDEO' || tag === 'CANVAS' || tag === 'IFRAME') continue;
       const bg = bgUrl(el);
       if (bg && bigEnough(el, MIN_BG)) return { el, kind: 'bg', url: bg, index: i };
-      if (i < 3) {
+      if (i < 5) {
         const inner = imgInside(el, x, y);
         if (inner) return { el: inner, kind: 'img', index: i };
       }
@@ -304,7 +318,9 @@
       const onPicture = w > 0 && h > 0 ? w * h : 0;
       if (onPicture < 0.6 * a) return true; // mostly somewhere else: a header, menu, pop-up, card...
       if (isField(el)) return true; // a text box (search, comment, reply)
-      if (ownText(el) && (found.kind === 'bg' || a > 0.2 * mArea)) return true; // reading text, not looking at the picture
+      // an invisible link stretched over the whole photo, with a short label in it, is fine
+      const label = found.kind === 'img' && a >= 0.85 * mArea && onPicture >= 0.95 * a && el.textContent.trim().length <= 120;
+      if (!label && ownText(el) && (found.kind === 'bg' || a > 0.2 * mArea)) return true; // reading text, not looking at the picture
     }
     return false;
   }
@@ -473,7 +489,7 @@
         if ('result' in d) done(d.result || null);
       };
       document.addEventListener(resType, onRes);
-      document.dispatchEvent(new CustomEvent(reqType, { detail: JSON.stringify(Object.assign({ v: 1, id }, fields)) }));
+      document.dispatchEvent(new CustomEvent(reqType, { detail: JSON.stringify(Object.assign({ v: reqType === 'qis:ig-req' ? 2 : 1, id }, fields)) }));
       if (!acked) return done(null); // helper not on this page
       timer = setTimeout(() => done({ error: `${site} took too long to answer — try again` }), 15000);
     });
@@ -606,21 +622,23 @@
     const pos = POSITIONS.includes(settings.buttonPosition) ? settings.buttonPosition : 'outside';
     const spot = pos === 'outside' ? outsideSpot(r) : insideCorner(r, pos);
     placedOutside = spot.outside;
-    btn.style.top = `${Math.round(spot.top)}px`;
-    btn.style.left = `${Math.round(spot.left)}px`;
+    // inside a moved/zoomed viewer, "fixed" counts from the viewer, not the window
+    const o = host.parentNode === document.documentElement ? { top: 0, left: 0 } : host.getBoundingClientRect();
+    btn.style.top = `${Math.round(spot.top - o.top)}px`;
+    btn.style.left = `${Math.round(spot.left - o.left)}px`;
     const story = isActiveStory(current);
     camBtn.classList.toggle('show', story);
     if (story) {
       const c = camSpot(spot, 1);
-      camBtn.style.top = `${Math.round(c.top)}px`;
-      camBtn.style.left = `${Math.round(c.left)}px`;
+      camBtn.style.top = `${Math.round(c.top - o.top)}px`;
+      camBtn.style.left = `${Math.round(c.left - o.left)}px`;
     }
     const storyVid = story && current.kind === 'video';
     vidBtn.classList.toggle('show', storyVid);
     if (storyVid) {
       const c = camSpot(spot, 2);
-      vidBtn.style.top = `${Math.round(c.top)}px`;
-      vidBtn.style.left = `${Math.round(c.left)}px`;
+      vidBtn.style.top = `${Math.round(c.top - o.top)}px`;
+      vidBtn.style.left = `${Math.round(c.left - o.left)}px`;
     }
   }
 
@@ -637,7 +655,7 @@
   }
 
   function show(found) {
-    mount();
+    mount(found.el);
     clearTimeout(hideTimer);
     hideTimer = 0;
     if (!current || current.el !== found.el) {
@@ -694,12 +712,13 @@
     requestAnimationFrame(update);
   }
 
-  on(document, 'mousemove', (e) => {
+  const track = (e) => { // on window, and from the very start, so a site can't swallow it first
     mx = e.clientX; my = e.clientY;
     pointerInside = true;
     if (settings.hoverButton) schedule();
     if (e.altKey && staleCopySeen && !staleHinted && findImageAt(mx, my)) hintRefresh(); // about to Alt + click
-  }, { capture: true, passive: true });
+  };
+  for (const type of ['mousemove', 'pointermove']) on(window, type, track, { capture: true, passive: true });
 
   on(document, 'mouseover', () => { pointerInside = true; }, { capture: true, passive: true });
   on(document, 'mouseout', (e) => {
@@ -708,6 +727,18 @@
   on(window, 'scroll', () => { if (current || settings.hoverButton) schedule(); }, { capture: true, passive: true });
   on(window, 'resize', () => { if (current) schedule(); }, { passive: true });
   on(window, 'blur', () => hide(true));
+
+  // Every half second: notice photos that arrive under a mouse that isn't moving, and
+  // re-attach our listeners (a page that rebuilds itself while loading throws them
+  // away without a word; attaching one that is still there changes nothing).
+  function heartbeat() {
+    if (!alive()) { shutDown(); return; }
+    for (const [target, type, fn, opts] of wired) target.addEventListener(type, fn, opts);
+    if (settings.hoverButton && pointerInside && !document.hidden && mx >= 0 && !hideTimer &&
+        (!current || !current.el.isConnected || !host.isConnected)) schedule();
+  }
+  const beat = setInterval(heartbeat, 500);
+  cleanups.push(() => clearInterval(beat));
 
   on(btn, 'mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
   on(btn, 'pointerdown', (e) => e.stopPropagation());
@@ -884,7 +915,12 @@
       } else if (isGifTarget(found)) {
         slowTimer = setTimeout(() => toast('Getting the full GIF…', false, 'wait'), 900);
       }
-      const res = await chrome.runtime.sendMessage({
+      const send = (msg) => chrome.runtime.sendMessage(msg).catch(async (e) => {
+        if (!/receiving end|establish connection/i.test(String(e))) throw e;
+        await new Promise((r) => setTimeout(r, 400)); // the extension was just waking up
+        return chrome.runtime.sendMessage(msg);
+      });
+      const res = await send({
         type: 'save', candidates, pageUrl: location.href, name, video, kind: found.kind === 'video' ? 'video' : 'image'
       });
       clearTimeout(slowTimer);
@@ -1241,15 +1277,15 @@
   // Everything on this page that can be saved: pictures, background pictures,
   // links to pictures, and videos (on Instagram, X and TikTok: every video the
   // site has loaded so far, from the page helpers).
-  function* everything(root, budget) {
+  function* everything(root) {
     for (const el of root.querySelectorAll('*')) {
-      if (budget.left-- <= 0) return;
       yield el;
-      if (el.shadowRoot && el !== host) yield* everything(el.shadowRoot, budget);
+      if (el.shadowRoot && el !== host) yield* everything(el.shadowRoot);
     }
   }
 
-  async function collectMedia() {
+  // quick: pictures only, while running down the page (see sweepPage)
+  async function collectMedia(quick) {
     const items = [];
     const seen = new Map(); // any address of an item -> the item
     const add = (it, keys) => {
@@ -1271,20 +1307,24 @@
       if (cands.length) add(Object.assign({ kind: 'image', candidates: cands, w: 0, h: 0, thumb: '' }, extra), cands.map((c) => c.url));
     };
 
-    // videos first, so a cover picture never hides its video
+    // what turned up while running down the page (some sites drop photos again once they scroll away)
+    if (!quick && swept.path === location.pathname) {
+      for (const it of swept.items) add({ ...it }, it.kind === 'video' ? ['v:' + it.name] : it.candidates.map((c) => c.url));
+    }
+
     let note = '';
     const addVideo = (r) => add({
       kind: 'video', name: r.name || '', w: r.width || 0, h: r.height || 0, thumb: r.thumb || '', duration: r.duration || 0,
       candidates: r.url ? [{ url: r.url, verify: false }] : [],
       video: { url: r.url || '', w: r.width || 0, h: r.height || 0, dash: r.dash || '', ...(r.copies ? { tiktok: r.copies } : {}) }
     }, ['v:' + (r.name || r.url)]);
-    if (window.top === window && (IG || XSITE || TTSITE)) {
+    if (!quick && window.top === window && (IG || XSITE || TTSITE)) {
       const res = await (IG ? igAsk : XSITE ? xAsk : ttAsk)({ list: true });
       if (res && Array.isArray(res.list)) res.list.forEach(addVideo);
       else note = 'refresh'; // this tab was open before the extension updated
     }
     let asked = 0;
-    for (const v of document.querySelectorAll('video')) {
+    for (const v of quick ? [] : document.querySelectorAll('video')) {
       const direct = directVideoSrc(v);
       const poster = R.abs(v.getAttribute('poster'), document.baseURI) || '';
       const size = { width: v.videoWidth || 0, height: v.videoHeight || 0, thumb: poster, duration: Number.isFinite(v.duration) ? v.duration : 0 };
@@ -1299,15 +1339,21 @@
     }
 
     let blobs = 0;
-    for (const el of everything(document, { left: 15000 })) {
+    let budget = 15000; // elements checked for background pictures
+    for (const el of everything(document)) {
       const tag = el.tagName;
       if (tag === 'IMG') {
         const r = el.getBoundingClientRect();
         let w = el.naturalWidth || Math.round(r.width);
         let h = el.naturalHeight || Math.round(r.height);
-        if (Math.max(w, r.width) < 40 || Math.max(h, r.height) < 40) continue;
-        let cands = R.candidatesForImg(el, document.baseURI);
+        // not loaded yet: its size is unknown, not small
+        const waiting = !el.complete || el.naturalWidth < 40 && /^(data:|$)/.test(el.getAttribute('src') || '') || el.loading === 'lazy' && !el.naturalWidth;
+        const tiny = +el.getAttribute('width') > 0 && +el.getAttribute('width') < 40 || +el.getAttribute('height') > 0 && +el.getAttribute('height') < 40;
+        if (tiny || !waiting && (Math.max(w, r.width) < 40 || Math.max(h, r.height) < 40)) continue;
+        if (waiting && (w < 40 || h < 40)) { w = 0; h = 0; }
+        let cands = R.candidatesForImg(el, document.baseURI).filter((c) => !waiting || !/^data:/i.test(c.url));
         if (cands.some((c) => c.url.startsWith('blob:'))) {
+          if (quick) continue;
           if (++blobs > 25) continue;
           cands = await portable(cands, el);
         }
@@ -1322,7 +1368,15 @@
         if (href && /^https?:/i.test(href) && R.looksLikeImageUrl(href) && !/\/(wiki|File:)/.test(href)) {
           addPicture(R.candidatesForUrl(href, document.baseURI), { thumb: href, linked: true });
         }
-      } else if (tag !== 'VIDEO' && tag !== 'SCRIPT' && tag !== 'STYLE' && el instanceof HTMLElement) {
+      } else if (tag === 'NOSCRIPT') {
+        // lazy-loading plugins keep the real picture in here
+        const inner = /<img/i.test(el.textContent) && new DOMParser().parseFromString(el.textContent, 'text/html');
+        for (const im of inner ? inner.querySelectorAll('img') : []) {
+          if (+im.getAttribute('width') === 1 || +im.getAttribute('height') === 1) continue; // visitor counters
+          const c = R.candidatesForImg(im, document.baseURI).filter((x) => R.looksLikeImageUrl(x.url));
+          if (c.length) addPicture(c, { thumb: (c.filter((x) => !x.verify).pop() || c[0]).url, linked: true });
+        }
+      } else if (!quick && tag !== 'VIDEO' && tag !== 'SCRIPT' && tag !== 'STYLE' && el instanceof HTMLElement && budget-- > 0) {
         const bg = bgUrl(el);
         if (!bg || !/^(https?|data:image)/i.test(bg)) continue;
         const r = el.getBoundingClientRect();
@@ -1331,15 +1385,85 @@
       }
     }
     // the picture the page offers for link previews (often the full-size lead photo)
-    if (window.top === window) {
+    if (!quick && window.top === window) {
       for (const m of document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"]')) {
         const u = R.abs(m.content, document.baseURI);
         if (u && /^https?:/i.test(u)) addPicture(R.candidatesForUrl(u, document.baseURI), { thumb: u, linked: true });
       }
     }
+    if (quick) return { items };
     const pics = items.filter((i) => i.kind === 'image');
     (await withLargestIg(pics.map((i) => i.candidates))).forEach((c, n) => { pics[n].candidates = c; });
     return { items, note, host: location.hostname, url: location.href, title: document.title };
+  }
+
+  // Run down the page so everything on it loads, gather as we go, then go back to where
+  // the reader was. Any click, key or mouse wheel stops it early.
+  const swept = { path: '', items: [], keys: new Set() };
+  let sweeping = null;
+
+  function scroller() {
+    const root = document.scrollingElement || document.documentElement;
+    if (root.scrollHeight > innerHeight + 40 && getComputedStyle(root).overflowY !== 'hidden') return root;
+    let best = root;
+    let size = 0.3 * innerWidth * innerHeight;
+    for (const el of document.querySelectorAll('div, main, section, article, ul')) {
+      if (el.scrollHeight <= el.clientHeight + 40) continue;
+      const a = el.clientWidth * el.clientHeight;
+      if (a > size && /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) { size = a; best = el; }
+    }
+    return best;
+  }
+
+  function sweepPage(opts) {
+    if (!sweeping) sweeping = runDown(opts || {}).finally(() => { sweeping = null; });
+    return sweeping;
+  }
+
+  async function runDown({ ms = 12000, further = false }) {
+    if (document.hidden) return { stopped: true };
+    if (swept.path !== location.pathname) { swept.path = location.pathname; swept.items = []; swept.keys = new Set(); }
+    const start = swept.path;
+    const box = scroller();
+    const home = box.scrollTop;
+    const go = (top) => box.scrollTo({ top, behavior: 'instant' });
+    const wait = (t) => new Promise((r) => setTimeout(r, t));
+    let stopped = false;
+    const stop = (e) => { if (e.isTrusted) stopped = true; };
+    const kinds = ['wheel', 'pointerdown', 'keydown', 'touchstart'];
+    kinds.forEach((k) => window.addEventListener(k, stop, { capture: true, passive: true }));
+    const gather = async () => {
+      for (const it of (await collectMedia(true)).items) {
+        if (it.candidates.some((c) => swept.keys.has(c.url))) continue;
+        it.candidates.forEach((c) => swept.keys.add(c.url));
+        swept.items.push(it);
+      }
+    };
+    const until = Date.now() + ms;
+    const notice = setTimeout(() => toast('Finding every photo… <b>click to stop</b>', false, 'wait'), 400);
+    try {
+      if (further) go(Math.max(home, box.scrollHeight - 2 * box.clientHeight));
+      await gather();
+      while (!stopped && Date.now() < until && location.pathname === start && alive()) {
+        const before = box.scrollTop;
+        const tall = box.scrollHeight;
+        go(before + Math.max(300, box.clientHeight * 0.85));
+        await wait(100);
+        await gather();
+        if (box.scrollTop - before > 2) continue;
+        // at the bottom: give an endless page a moment to add more
+        for (let i = 0; i < 8 && !stopped && box.scrollHeight <= tall + 2; i++) await wait(200);
+        if (box.scrollHeight <= tall + 2) break;
+      }
+      await wait(250);
+      await gather();
+    } finally {
+      clearTimeout(notice);
+      toastEl.classList.remove('show');
+      kinds.forEach((k) => window.removeEventListener(k, stop, { capture: true }));
+      if (!stopped && location.pathname === start) go(home);
+    }
+    return { stopped, found: swept.items.length };
   }
 
   const onMessage = (msg, _sender, sendResponse) => {
@@ -1348,8 +1472,7 @@
       if (window.top !== window) return false;
       const lists = collectAll();
       withLargestIg(lists).then((items) => sendResponse({ items }), () => sendResponse({ items: lists }));
-      if (IG) return true;
-      return false;
+      return true;
     }
     if (msg.type === 'tiktok-post') { // a pasted TikTok link, opened in a background tab
       if (window.top !== window || !TTSITE) return false;
@@ -1480,5 +1603,5 @@
     if (window.__qis && window.__qis.destroy === shutDown) window.__qis = null;
   }
 
-  window.__qis = { destroy: shutDown, version: extVersion, collect: collectMedia };
+  window.__qis = { destroy: shutDown, version: extVersion, collect: () => collectMedia(), sweep: sweepPage };
 })();

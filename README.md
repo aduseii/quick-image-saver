@@ -43,7 +43,7 @@ Version 1.3 gives the extension a fixed ID so the updater can find it, so it's i
 | **Instagram story screenshot** | On a story, click the camera next to the save arrow, or press `Alt + Shift + D`. See below. |
 | **Instagram story video with username** | On a video story, click the story-video button (next to the camera), or press `Alt + Shift + V`. See below. |
 | **Choose from the page** | Click the toolbar icon, then **Choose images & videos…**, or press `Alt + Shift + A`. See below. |
-| **Whole page** | Click the toolbar icon, then **Save all images on this page** (skips icons and tiny images). |
+| **Whole page** | Click the toolbar icon, then **Save all images on this page** (skips icons and tiny images; runs down the page first so late-loading photos are included). |
 | **TikTok link** | Click the toolbar icon, paste one or more TikTok links, click **Save**. |
 
 Files go straight into your `Downloads` folder. If you'd rather keep them in a folder of their own, type a name under **Save to** in the popup, or turn on **A folder for each website** to sort them automatically.
@@ -57,7 +57,8 @@ Popup → **Choose images & videos…** (or `Alt + Shift + A`) opens a gallery o
 - **Sort and size:** page order or biggest first; drag **Size** for bigger previews.
 - **Subfolder** puts this batch in its own folder. **Rename to** numbers the files: `reunion` gives `reunion_01.jpg`, `reunion_02.jpg`…
 - **All tabs in this window** gathers from every open tab at once.
-- **Scroll for more** goes back to the page, scrolls it so it loads more, and returns with what it found.
+- **No scrolling needed:** before the gallery opens, the extension runs down the page by itself for up to 12 seconds, so photos that only load when you reach them are included, then puts you back where you were. Click anywhere to stop early.
+- **Scroll for more** carries on further down, for endless pages such as Instagram or TikTok profiles.
 - Each picture also has its own buttons: open, copy address, save just that one.
 
 **One tile per photo:** when a page holds the same photo in several sizes, only the biggest is shown.

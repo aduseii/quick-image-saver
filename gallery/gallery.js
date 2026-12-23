@@ -139,32 +139,15 @@ async function scan() {
 // way (some sites drop things again), and come back.
 async function scrollForMore() {
   const me = await chrome.tabs.getCurrent();
-  const step = () => {
-    const root = document.scrollingElement;
-    let box = root;
-    if (root.scrollHeight <= innerHeight + 40) {
-      let size = 0;
-      for (const el of document.querySelectorAll('div, main, section')) {
-        if (el.scrollHeight <= el.clientHeight + 40 || !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) continue;
-        const a = el.clientWidth * el.clientHeight;
-        if (a > size) { size = a; box = el; }
-      }
-    }
-    const before = box.scrollTop;
-    box.scrollTop = before + Math.max(400, box.clientHeight * 0.9);
-    return box.scrollTop - before > 2;
-  };
   $('more').disabled = $('rescan').disabled = true;
   let added = 0;
-  let stuck = 0;
   try {
     const tab = await chrome.tabs.update(sourceTab, { active: true });
-    for (let i = 0; i < 15 && stuck < 3; i++) {
-      const [r] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: step });
-      stuck = r && r.result ? 0 : stuck + 1;
-      await new Promise((ok) => setTimeout(ok, 900));
-      added += addAll((await look(tab)).found);
-    }
+    await new Promise((ok) => setTimeout(ok, 300));
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id }, func: () => window.__qis.sweep({ ms: 15000, further: true })
+    });
+    added = addAll((await look(tab)).found);
     say('');
   } catch (e) {
     say('Couldn’t scroll that page. Scroll it yourself, then press Look again.');
@@ -243,6 +226,20 @@ function hideSmallerCopies() {
     if (hiddenCopies && !saving) $('status').textContent = `${hiddenCopies} smaller cop${hiddenCopies === 1 ? 'y' : 'ies'} hidden`;
   }).catch(() => {});
 }
+
+// Photos that show up a little later (a page still loading, or you went back to it) join by themselves.
+let toppingUp = false;
+async function topUp() {
+  if (toppingUp || saving || $('rescan').disabled) return;
+  toppingUp = true;
+  try {
+    let added = 0;
+    for (const tab of await targets()) added += await look(tab).then((r) => addAll(r.found), () => 0);
+    if (added) { apply(); hideSmallerCopies(); }
+  } catch (e) { /* page closed */ } finally { toppingUp = false; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) topUp(); });
+for (const t of [2500, 6000]) setTimeout(topUp, t);
 
 // ---------- tiles ----------
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;

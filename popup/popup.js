@@ -111,18 +111,45 @@ async function loadPage() {
     setLabel('Images can’t be saved on this page');
     return;
   }
-  if (!items.length) {
-    setLabel('No large images on this page');
-    return;
-  }
-  setLabel(items.length === 1 ? 'Save the 1 image on this page' : `Save all ${items.length} images on this page`);
+  showCount();
+  // photos keep arriving while a page loads: keep the number up to date
+  const again = setInterval(async () => {
+    if (saveAllPressed) { clearInterval(again); return; }
+    const res = await collect().catch(() => null);
+    if (res && res.items && !saveAllPressed) { items = res.items; showCount(); }
+  }, 1500);
+}
+
+let saveAllPressed = false;
+function showCount() {
+  setLabel(!items.length ? 'Save all images on this page' : items.length === 1 ? 'Save the 1 image on this page' : `Save all ${items.length} images on this page`);
   $('saveAll').disabled = false;
+}
+
+// Run down the page first, so photos that load on scrolling are included.
+async function everyPhoto() {
+  const [r] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: async () => {
+      if (!window.__qis || !window.__qis.sweep) return null;
+      await window.__qis.sweep();
+      return (await window.__qis.collect()).items
+        .filter((i) => i.kind === 'image' && !i.linked && (!i.w || i.w >= 100) && (!i.h || i.h >= 100))
+        .map((i) => i.candidates);
+    }
+  });
+  return (r && r.result) || [];
 }
 
 let savingAll = false;
 $('saveAll').addEventListener('click', async () => {
   const button = $('saveAll');
   button.disabled = true;
+  saveAllPressed = true;
+  setLabel('Finding every photo…');
+  const all = await everyPhoto().catch(() => []);
+  if (all.length >= items.length) items = all;
+  if (!items.length) { setLabel('No large images on this page'); return; }
   savingAll = true;
   setLabel(`Saving 0 of ${items.length}…`);
   $('bar').hidden = false;
@@ -151,11 +178,7 @@ chrome.runtime.onMessage.addListener((msg) => {
 
 // ---------- choose what to save ----------
 $('openGallery').addEventListener('click', async () => {
-  const tab = await chrome.tabs.get(tabId);
-  await chrome.tabs.create({
-    url: chrome.runtime.getURL(`gallery/gallery.html?tab=${tab.id}`),
-    index: tab.index + 1, windowId: tab.windowId, openerTabId: tab.id
-  });
+  await chrome.runtime.sendMessage({ type: 'open-gallery', tabId }).catch(() => {});
   window.close();
 });
 

@@ -16,7 +16,7 @@
 (() => {
   'use strict';
 
-  const V = 1;
+  const V = 2; // raise this when the helper changes, so open tabs get the new one
   if (window.__qisIG === V) return;
   window.__qisIG = V;
 

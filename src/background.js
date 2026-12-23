@@ -466,6 +466,11 @@ async function readTikTokInTab(ask) {
 // ---------- the gallery ----------
 async function openGallery(tab) {
   if (!tab || tab.id == null) return;
+  // while the page is still in front, let it load everything (hidden pages don't)
+  await heal(tab.id);
+  await chrome.scripting.executeScript({
+    target: { tabId: tab.id }, func: () => (window.__qis && window.__qis.sweep ? window.__qis.sweep() : null)
+  }).catch(() => {});
   await chrome.tabs.create({
     url: chrome.runtime.getURL(`gallery/gallery.html?tab=${tab.id}`),
     index: tab.index + 1, windowId: tab.windowId, openerTabId: tab.id
@@ -820,6 +825,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     handleSave(msg, sender).then(sendResponse);
     return true;
   }
+  if (msg.type === 'open-gallery') {
+    chrome.tabs.get(msg.tabId).then(openGallery).catch(() => {});
+    return false;
+  }
   if (msg.type === 'tiktok-link') {
     saveTikTokLink(msg.link).then(sendResponse, (e) => sendResponse({ ok: false, error: String((e && e.message) || e) }));
     return true;
@@ -868,27 +877,39 @@ chrome.runtime.onInstalled.addListener(async () => {
   chrome.alarms.clear(UPDATE.alarm).finally(() => ensureUpdateAlarm(1));
   setUpdateBadge(null);
   const tabs = await chrome.tabs.query({ url: ['http://*/*', 'https://*/*'] });
-  for (const t of tabs) {
-    if (/^https:\/\/www\.instagram\.com\//.test(t.url || '')) {
-      await chrome.scripting.executeScript({
-        target: { tabId: t.id }, files: ['src/ig-main.js'], world: 'MAIN'
-      }).catch(() => {});
-    }
-    if (/^https:\/\/([^/]+\.)?(x|twitter)\.com\//.test(t.url || '')) {
-      await chrome.scripting.executeScript({
-        target: { tabId: t.id }, files: ['src/xvideo.js', 'src/x-main.js'], world: 'MAIN'
-      }).catch(() => {});
-    }
-    if (/^https:\/\/([^/]+\.)?tiktok\.com\//.test(t.url || '')) {
-      await chrome.scripting.executeScript({
-        target: { tabId: t.id }, files: ['src/ttvideo.js', 'src/tt-main.js'], world: 'MAIN'
-      }).catch(() => {});
-    }
-    chrome.scripting.executeScript({
-      target: { tabId: t.id, allFrames: true },
-      files: ['src/resolve.js', 'src/xvideo.js', 'src/content.js']
-    }).catch(() => {});
-  }
+  for (const t of tabs) injectInto(t);
+});
+
+// Put the extension's page scripts into a tab that is already open.
+async function injectInto(tab) {
+  const url = tab.url || '';
+  const target = { tabId: tab.id };
+  const helper = /^https:\/\/www\.instagram\.com\//.test(url) ? ['src/ig-main.js']
+    : /^https:\/\/([^/]+\.)?(x|twitter)\.com\//.test(url) ? ['src/xvideo.js', 'src/x-main.js']
+      : /^https:\/\/([^/]+\.)?tiktok\.com\//.test(url) ? ['src/ttvideo.js', 'src/tt-main.js'] : null;
+  if (helper) await chrome.scripting.executeScript({ target, files: helper, world: 'MAIN' }).catch(() => {});
+  await chrome.scripting.executeScript({
+    target: { ...target, allFrames: true }, files: ['src/resolve.js', 'src/xvideo.js', 'src/content.js']
+  }).catch(() => {});
+}
+
+// A tab can end up without the extension (it was switched off and on, or an update
+// came while the tab slept). Check whenever a tab comes to the front, so nobody
+// has to refresh to get the button back.
+async function heal(tabId) {
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (!/^(https?|file):/i.test(tab.url || '') || tab.discarded || tab.status !== 'complete') return;
+    const [r] = await chrome.scripting.executeScript({ target: { tabId }, func: () => !!window.__qis });
+    if (r && !r.result) await injectInto(tab);
+  } catch (e) { /* a page the browser keeps extensions out of */ }
+}
+chrome.tabs.onActivated.addListener(({ tabId }) => heal(tabId));
+chrome.tabs.onUpdated.addListener((tabId, change) => { if (change.status === 'complete') heal(tabId); });
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  const [tab] = await chrome.tabs.query({ active: true, windowId }).catch(() => []);
+  if (tab) heal(tab.id);
 });
 
 // ---------- Auto JPG (downloads Windows Photos can't save edits to -> JPG) ----------
