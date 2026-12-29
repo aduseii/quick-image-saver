@@ -1567,21 +1567,19 @@ async function deliver(items, Req, Img, DataCls) {
 async function main(args) {
   const core = makeCore(Request);
   const input = (args && (args.shortcutParameter || args.urls?.length && args.urls || args.plainTexts?.length && args.plainTexts)) || Pasteboard.pasteString();
-  // Run by the shortcut (as a saved script or pasted into it): hand files back. Tapped in Scriptable: show a message.
-  const given = args && (args.shortcutParameter != null || (args.urls && args.urls.length) || (args.plainTexts && args.plainTexts.length));
-  const fromShortcut = !!given || (typeof config !== 'undefined' && (config.runsWithSiri || config.runsInActionExtension));
   let items, err;
   try { items = await core.find(input); } catch (e) { err = String((e && e.message) || e); }
-  if (fromShortcut) {
-    if (err) throw new Error(err); // the shortcut shows this message
-    Script.setShortcutOutput(await deliver(items, Request, Image, Data));
-    Script.complete();
-    return;
+  // Always hand the files to the shortcut (harmless when tapped in Scriptable), and only
+  // show a message when it's plainly open in the Scriptable app.
+  if (err) {
+    if (typeof config !== 'undefined' && config.runsInApp) { const a = new Alert(); a.title = 'Crave Saver'; a.message = err; a.addAction('OK'); await a.present(); Script.complete(); return; }
+    throw new Error(err); // the shortcut shows this message
   }
+  Script.setShortcutOutput(await deliver(items, Request, Image, Data));
+  if (!(typeof config !== 'undefined' && config.runsInApp)) { Script.complete(); return; }
   // Tapped in the Scriptable app: show what it found.
   const a = new Alert();
-  if (err) { a.title = 'Crave Saver'; a.message = err; }
-  else {
+  {
     const count = (k) => items.filter((i) => i.kind === k).length;
     const parts = [['photo', 'photo'], ['video', 'video'], ['gif', 'GIF']].map(([k, w]) => [count(k), w]).filter(([n]) => n)
       .map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`);
