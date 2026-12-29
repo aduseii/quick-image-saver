@@ -1563,32 +1563,74 @@ async function deliver(items, Req, Img, DataCls) {
   return out;
 }
 
-// Scriptable: run with the shortcut's input, hand the files back to the shortcut.
+// Download one file (with any cookies it needs) and, for photos, remove the hidden info.
+async function fetchFile(it, Req, DataCls) {
+  const r = new Req(it.url);
+  r.headers = { 'User-Agent': it.ua, ...(it.referer ? { Referer: it.referer } : {}), ...(it.cookie ? { Cookie: it.cookie } : {}) };
+  r.timeoutInterval = 60;
+  let data = await r.load();
+  if (!data || (r.response && r.response.statusCode >= 400)) throw new Error('Couldn’t download one of the files (the site said ' + (r.response && r.response.statusCode) + ')');
+  const type = sniffType(data.getBytes());
+  if (it.kind !== 'video' && type.startsWith('image/')) {
+    const clean = globalThis.QISMeta.strip(data.getBytes());
+    if (clean && clean.changed) data = DataCls.fromBytes(Array.from(clean.bytes));
+  }
+  return { data, type };
+}
+
+// In Scriptable itself: save straight to Photos. Photos are saved as fresh pictures (no
+// location, camera or date). Videos open in a preview: tap Share, then Save Video.
+async function saveHere(items) {
+  let photos = 0, videos = 0, failed = 0;
+  const fm = FileManager.local();
+  for (const it of items) {
+    try {
+      const { data, type } = await fetchFile(it, Request, Data);
+      if (it.kind === 'video' || type.startsWith('video/')) {
+        const path = fm.joinPath(fm.temporaryDirectory(), `${(it.name || 'video').replace(/[^\w.-]+/g, '_')}.mp4`);
+        fm.write(path, data);
+        await QuickLook.present(path, true);
+        videos++;
+      } else {
+        Photos.save(Image.fromData(data));
+        photos++;
+      }
+    } catch (e) { failed++; }
+  }
+  return { photos, videos, failed };
+}
+
 async function main(args) {
   const core = makeCore(Request);
-  const input = (args && (args.shortcutParameter || args.urls?.length && args.urls || args.plainTexts?.length && args.plainTexts)) || Pasteboard.pasteString();
+  const given = args && (args.shortcutParameter || (args.urls && args.urls.length && args.urls) || (args.plainTexts && args.plainTexts.length && args.plainTexts));
+  let input = given;
+  if (!input) { try { input = Pasteboard.pasteString(); } catch (e) { input = ''; } }
   let items, err;
   try { items = await core.find(input); } catch (e) { err = String((e && e.message) || e); }
-  // Always hand the files to the shortcut (harmless when tapped in Scriptable), and only
-  // show a message when it's plainly open in the Scriptable app.
-  if (err) {
-    if (typeof config !== 'undefined' && config.runsInApp) { const a = new Alert(); a.title = 'Crave Saver'; a.message = err; a.addAction('OK'); await a.present(); Script.complete(); return; }
-    throw new Error(err); // the shortcut shows this message
+  const byShortcut = typeof config !== 'undefined' && config.runsWithSiri;
+  if (byShortcut) {
+    // Kept for anyone using the shortcut: hand the files over as data links.
+    if (err) throw new Error(err);
+    Script.setShortcutOutput(await deliver(items, Request, Image, Data));
+    Script.complete();
+    return;
   }
-  Script.setShortcutOutput(await deliver(items, Request, Image, Data));
-  if (!(typeof config !== 'undefined' && config.runsInApp)) { Script.complete(); return; }
-  // Tapped in the Scriptable app: show what it found.
   const a = new Alert();
-  {
-    const count = (k) => items.filter((i) => i.kind === k).length;
-    const parts = [['photo', 'photo'], ['video', 'video'], ['gif', 'GIF']].map(([k, w]) => [count(k), w]).filter(([n]) => n)
-      .map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`);
-    a.title = 'Crave Saver works ✓';
-    a.message = `Found ${parts.join(' and ')} at:\n${core.linkFrom(input)}\n\nRun the Crave Saver shortcut to save them to Photos.`;
+  if (err) {
+    a.title = 'Crave Saver';
+    a.message = err;
+  } else {
+    const r = await saveHere(items);
+    const said = [];
+    if (r.photos) said.push(`${r.photos} photo${r.photos === 1 ? '' : 's'} saved to Photos (hidden info removed)`);
+    if (r.videos) said.push(`${r.videos} video${r.videos === 1 ? '' : 's'} opened — use Share › Save Video if you didn't already`);
+    if (r.failed) said.push(`${r.failed} couldn’t be downloaded`);
+    a.title = r.photos || r.videos ? 'Saved ✓' : 'Crave Saver';
+    a.message = said.join('\n') || 'Nothing to save';
   }
   a.addAction('OK');
   await a.present();
   Script.complete();
 }
 
-module.exports = { main, makeCore, deliver, sniffType, CRAVE_SAVER };
+module.exports = { main, makeCore, deliver, fetchFile, sniffType, CRAVE_SAVER };
