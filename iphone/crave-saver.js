@@ -1225,11 +1225,28 @@ function makeCore(Req) {
 async function main(args) {
   const core = makeCore(Request);
   const input = (args && (args.shortcutParameter || args.urls?.length && args.urls || args.plainTexts?.length && args.plainTexts)) || Pasteboard.pasteString();
+  let items;
   try {
-    const items = await core.find(input);
-    Script.setShortcutOutput(items);
+    items = await core.find(input);
   } catch (e) {
-    Script.setShortcutOutput([{ error: String((e && e.message) || e) }]);
+    items = [{ error: String((e && e.message) || e) }];
+  }
+  Script.setShortcutOutput(items);
+  // Tapped in the Scriptable app (not run by the shortcut): show what it found.
+  if (typeof config !== 'undefined' && config.runsInApp) {
+    const a = new Alert();
+    if (items[0] && items[0].error) {
+      a.title = 'Crave Saver';
+      a.message = items[0].error;
+    } else {
+      const count = (k) => items.filter((i) => i.kind === k).length;
+      const parts = [['photo', 'photo'], ['video', 'video'], ['gif', 'GIF']].map(([k, w]) => [count(k), w]).filter(([n]) => n)
+        .map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`);
+      a.title = 'Crave Saver works ✓';
+      a.message = `Found ${parts.join(' and ')} at:\n${core.linkFrom(input)}\n\nRun the Crave Saver shortcut to save them to Photos.`;
+    }
+    a.addAction('OK');
+    await a.present();
   }
   Script.complete();
 }
