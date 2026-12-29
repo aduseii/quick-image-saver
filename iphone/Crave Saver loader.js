@@ -19,6 +19,6 @@ try {
   if (!fm.fileExists(file)) throw new Error("Couldn't download Crave Saver. Connect to the internet and try again.");
   await importModule("crave-saver-latest").main(args);
 } catch (e) {
-  if (config.runsInApp) { const a = new Alert(); a.title = "Crave Saver"; a.message = String(e); a.addAction("OK"); await a.present(); }
+  if (!config.runsWithSiri) { const a = new Alert(); a.title = "Crave Saver"; a.message = String(e); a.addAction("OK"); await a.present(); }
   else throw e;
 }
