@@ -15,7 +15,7 @@ const CONVERTIBLE = new Set(["image/webp", "image/avif", "image/gif", "image/hei
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.target !== "qis-jpg") return;
   if (msg.type === "convert") {
-    convert(msg.url, !!msg.check).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
+    convert(msg.url, { check: !!msg.check, convert: msg.convertJpg !== false, strip: !!msg.stripMeta }).then(sendResponse, (e) => sendResponse({ ok: false, error: String(e) }));
     return true;
   }
   if (msg.type === "peek") {
@@ -48,9 +48,11 @@ async function peek(url) {
   return sniff(head.subarray(0, got)) || "unknown";
 }
 
-// check: the file only claims to be a JPG/PNG — leave it alone unless it really is a WebP/AVIF/HEIC/GIF.
+// opts.check: the file only claims to be a JPG/PNG, so leave it alone unless there's work to do.
+// opts.convert: turn WebP/AVIF/HEIC/still GIF into JPG. opts.strip: remove hidden photo info.
 // Once the bytes are read, every answer is "final": fetching it again wouldn't change it.
-async function convert(url, check) {
+// rename: true means the result is a JPG (name it .jpg); false keeps the file's own name.
+async function convert(url, opts) {
   let buf;
   try {
     const res = await fetchFrom(url);
@@ -60,14 +62,25 @@ async function convert(url, check) {
     return { ok: false, error: "couldn't read it (" + e + ")" };
   }
   const type = sniff(new Uint8Array(buf, 0, Math.min(HEAD_BYTES, buf.byteLength)));
+  const nothing = (error) => (opts.check ? { ok: false, skip: true } : { ok: false, final: true, error });
+  const cleaned = () => (opts.strip ? self.QISMeta && self.QISMeta.strip(buf) : null);
 
-  if (check && !CONVERTIBLE.has(type)) return { ok: false, skip: true };
-  if (!type) return { ok: false, final: true, error: "not a picture this browser can read" };
-  if (type === "image/jpeg") {
-    // was a JPEG all along, just badly named
-    return { ok: true, blobUrl: URL.createObjectURL(new Blob([buf], { type })) };
+  if (!type) return nothing("not a picture this browser can read");
+  if (type === "image/jpeg" && opts.convert && !opts.check) {
+    // was a JPEG all along, just badly named: name it .jpg (and clean it)
+    const c = cleaned();
+    const bytes = c && c.changed ? c.bytes : buf;
+    return { ok: true, rename: true, removed: c ? c.removed : [], blobUrl: URL.createObjectURL(new Blob([bytes], { type })) };
   }
-  if (SKIP_ANIMATED && (await isAnimated(buf, type))) return { ok: false, final: true, error: "animated" };
+  const toJpg = opts.convert && CONVERTIBLE.has(type) && !(SKIP_ANIMATED && (await isAnimated(buf, type)));
+  if (!toJpg) {
+    // Keep the picture as it is; only take the hidden info out (JPG, PNG, WebP incl. moving ones).
+    const c = cleaned();
+    if (c && c.changed) {
+      return { ok: true, rename: false, removed: c.removed, blobUrl: URL.createObjectURL(new Blob([c.bytes], { type: c.type })) };
+    }
+    return nothing(CONVERTIBLE.has(type) && opts.convert ? "animated" : "nothing to change");
+  }
 
   let bitmap;
   try {
@@ -88,7 +101,7 @@ async function convert(url, check) {
     canvas.toBlob((b) => resolve(b), "image/jpeg", JPG_QUALITY)
   );
   if (!jpg) return { ok: false, final: true, error: "JPG encode failed (picture too big?)" };
-  return { ok: true, blobUrl: URL.createObjectURL(jpg) };
+  return { ok: true, rename: true, removed: [], blobUrl: URL.createObjectURL(jpg) }; // a fresh JPG: no hidden info at all
 }
 
 async function decode(buf, type) {

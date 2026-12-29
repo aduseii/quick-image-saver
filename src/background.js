@@ -12,7 +12,7 @@ const QISX = globalThis.QISX;
 const QISTT = globalThis.QISTT;
 const QISSIZE = globalThis.QISSIZE;
 
-const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true };
+const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true, stripMeta: true };
 
 // Prefer original JPG/PNG/GIF over CDN-converted formats when the server offers a choice.
 const ACCEPT = 'image/png,image/jpeg,image/gif,image/*;q=0.9,*/*;q=0.8';

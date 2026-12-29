@@ -11,6 +11,10 @@
  * list, so "Open file" opens the JPG. Animated GIF/WebP/AVIF are left alone (a JPG
  * can't move), and so is everything else. If anything goes wrong, the original stays.
  *
+ * Hidden photo info (EXIF: GPS location, camera, date; XMP; IPTC; comments) is also
+ * removed from downloaded JPG, PNG and WebP pictures, without re-compressing them
+ * (src/stripmeta.js). Converted JPGs never carry any. Switch: "stripMeta".
+ *
  * The converting happens in the shared offscreen page (src/jpg-offscreen.js).
  * Loaded by background.js with importScripts, after it defines ensureOffscreen,
  * scheduleOffscreenClose, saveJobs and pendingBlobs.
@@ -68,6 +72,11 @@ const AJ = (() => {
     const { convertJpg } = await chrome.storage.sync.get({ convertJpg: true });
     return !!convertJpg;
   }
+  async function getOpts() {
+    const s = await chrome.storage.sync.get({ convertJpg: true, stripMeta: true });
+    return { convertJpg: !!s.convertJpg, stripMeta: !!s.stripMeta };
+  }
+  const STRIPPABLE = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
   const missed = new Set(); // news that came in while a download was being looked at
 
@@ -82,11 +91,12 @@ const AJ = (() => {
       if (!item || item.state === 'interrupted' || ownJpgs.has(item.url)) { done = true; return; }
       if (!item.filename || item.state !== 'complete') return; // comes back on "complete"
       done = true;
-      if (!(await enabled())) return;
+      const opts = await getOpts();
+      if (!opts.convertJpg && !opts.stripMeta) return;
       name = baseName(item.filename);
       const convert = needsJpg(item);
       if (!convert && !worthALook(item)) return;
-      await replaceWithJpg(item, convert ? 'convert' : 'check');
+      await replaceWithJpg(item, convert && opts.convertJpg ? 'convert' : 'check', opts);
     } catch (err) {
       console.warn('Auto JPG: couldn’t convert', name, err);
     } finally {
@@ -127,7 +137,7 @@ const AJ = (() => {
 
   // Read the downloaded file itself, so it's exactly the picture you got.
   // Only if that isn't possible, fetch it from the site again.
-  async function convertDownload(item, mode) {
+  async function convertDownload(item, mode, opts) {
     const tries = [];
     if (item.exists !== false && (await canReadFiles())) tries.push({ url: fileUrl(item.filename), local: true });
     const web = item.finalUrl || item.url;
@@ -138,14 +148,15 @@ const AJ = (() => {
       for (let attempt = 0; attempt < (t.local ? 3 : 1); attempt++) {
         if (mode === 'check') {
           const peek = await ask({ type: 'peek', url: t.url }).catch(() => null);
-          if (peek && peek.type && !peek.convertible) return { ok: false, skip: true };
+          const work = peek && peek.type && ((opts.convertJpg && peek.convertible) || (opts.stripMeta && STRIPPABLE.has(peek.type)));
+          if (peek && peek.type && !work) return { ok: false, skip: true };
           if (!peek || !peek.type) {
             result = { ok: false, error: 'couldn’t look at it' };
             if (t.local && attempt < 2) { await wait(400); continue; }
             break;
           }
         }
-        result = await ask({ type: 'convert', url: t.url, check: mode === 'check' })
+        result = await ask({ type: 'convert', url: t.url, check: mode === 'check', convertJpg: opts.convertJpg, stripMeta: opts.stripMeta })
           .catch((e) => ({ ok: false, error: String(e) }));
         if (result && (result.ok || result.skip || result.final)) return result;
         if (t.local && attempt < 2) await wait(400); // file may still be locked (virus scan)
@@ -154,29 +165,57 @@ const AJ = (() => {
     return result || { ok: false };
   }
 
-  async function replaceWithJpg(item, mode) {
+  async function replaceWithJpg(item, mode, opts) {
     const name = baseName(item.filename);
-    const result = await convertDownload(item, mode);
-    if (result.skip) return; // a real JPG/PNG, or not a picture
+    const relative = relativeToDownloads(item.filename);
+    const result = await convertDownload(item, mode, opts);
+    if (result.skip) return; // a real JPG/PNG with nothing hidden in it, or not a picture
     if (!result.ok) {
       console.log('Auto JPG: kept original', name, '-', result.error);
       return;
     }
-    const relative = relativeToDownloads(item.filename);
-    const jpgName = toJpgName(relative != null ? relative : name);
-    const sameName = toJpgName(name).toLowerCase() === name.toLowerCase(); // e.g. an AVIF called .jpg
+    const newName = result.rename ? toJpgName(name) : name;
+    const sameName = newName.toLowerCase() === name.toLowerCase();
 
+    if (sameName && relative == null) {
+      // Saved outside Downloads with "Save as": the browser can only write there by asking again,
+      // which could replace the file the wrong way round. Leave it as the person saved it.
+      console.log('Auto JPG: left as saved (outside Downloads)', name);
+      return;
+    }
     ownJpgs.add(result.blobUrl);
-    if (sameName) await removeOriginal(item.id); // free up the name first
+    setTimeout(() => ownJpgs.delete(result.blobUrl), 120000);
+    if (result.removed && result.removed.length) console.log('Auto JPG: removed from', name, '-', result.removed.join(', '));
+
+    if (sameName) {
+      // Write the cleaned copy over the original. The original is only replaced once the
+      // new file has fully saved, so nothing is lost if the save fails.
+      const id = await chrome.downloads.download({ url: result.blobUrl, filename: relative, conflictAction: 'overwrite', saveAs: false });
+      pendingBlobs.set(id, result.blobUrl);
+      const state = await finished(id);
+      if (state === 'complete') await chrome.downloads.erase({ id: item.id }).catch(() => {}); // same file now: only tidy the list
+      return;
+    }
     const id = await chrome.downloads.download({
       url: result.blobUrl,
-      filename: jpgName,
+      filename: relative != null ? toJpgName(relative) : newName,
       conflictAction: 'uniquify',
-      saveAs: !relative // saved outside Downloads with "Save as": ask where the JPG goes
+      saveAs: relative == null // saved outside Downloads with "Save as": ask where the JPG goes
     });
     pendingBlobs.set(id, result.blobUrl); // freed once the JPG has finished saving
-    if (!sameName) await removeOriginal(item.id);
-    setTimeout(() => ownJpgs.delete(result.blobUrl), 120000);
+    await removeOriginal(item.id);
+  }
+
+  // Wait until a download completes or fails (up to 2 minutes).
+  function finished(id) {
+    return new Promise((resolve) => {
+      let timer = 0;
+      const done = (state) => { chrome.downloads.onChanged.removeListener(on); clearTimeout(timer); resolve(state); };
+      const on = (d) => { if (d.id === id && d.state && d.state.current !== 'in_progress') done(d.state.current); };
+      chrome.downloads.onChanged.addListener(on);
+      timer = setTimeout(() => done('timeout'), 120000);
+      chrome.downloads.search({ id }).then(([d]) => { if (d && d.state !== 'in_progress') done(d.state); }).catch(() => {});
+    });
   }
 
   async function removeOriginal(id) {

@@ -103,7 +103,7 @@
   </section>
 
   <section>
-    <h2>Auto JPG</h2>
+    <h2>Auto JPG &amp; privacy</h2>
     <label class="row">
       <span class="text">
         <span class="name">Save WebP, AVIF, HEIC &amp; GIF downloads as JPG</span>
@@ -111,7 +111,14 @@
       </span>
       <input type="checkbox" class="switch" id="convertJpg">
     </label>
-    <p class="hint warn" id="fileAccess" hidden>Some pictures may stay unconverted. On the extensions page, open Quick Image Saver’s <b>Details</b> and turn on <b>Allow access to file URLs</b>.</p>
+    <label class="row">
+      <span class="text">
+        <span class="name">Remove hidden photo info</span>
+        <span class="hint">Takes the location, camera, date and other hidden details out of downloaded photos. The picture itself isn’t changed.</span>
+      </span>
+      <input type="checkbox" class="switch" id="stripMeta">
+    </label>
+    <p class="hint warn" id="fileAccess" hidden>Some pictures may stay unconverted or keep their hidden info. On the extensions page, open Quick Image Saver’s <b>Details</b> and turn on <b>Allow access to file URLs</b>.</p>
   </section>
 
   <section>

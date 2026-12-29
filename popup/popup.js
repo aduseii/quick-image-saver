@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true };
+const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true, stripMeta: true };
 const $ = (id) => document.getElementById(id);
 
 let items = [];
@@ -14,6 +14,7 @@ async function loadSettings() {
   $('altClick').checked = !!s.altClick;
   $('perSite').checked = !!s.perSite;
   $('convertJpg').checked = !!s.convertJpg;
+  $('stripMeta').checked = !!s.stripMeta;
   $('autoUpdate').checked = !!s.autoUpdate;
   $('buttonPosition').value = s.buttonPosition || 'outside';
   if (!$('buttonPosition').value) $('buttonPosition').value = 'outside';
@@ -22,7 +23,7 @@ async function loadSettings() {
   updatePositionRow();
 }
 
-for (const id of ['hoverButton', 'altClick', 'perSite', 'convertJpg']) {
+for (const id of ['hoverButton', 'altClick', 'perSite', 'convertJpg', 'stripMeta']) {
   $(id).addEventListener('change', (e) => {
     chrome.storage.sync.set({ [id]: e.target.checked });
     if (id === 'perSite') updatePerSiteHint();
