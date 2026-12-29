@@ -253,35 +253,67 @@ function makeCore(Req) {
   return { find, linkFrom, fromX, fromTikTok, fromInstagram, fromPage };
 }
 
-// Scriptable: run with the shortcut's input, hand the list back to the shortcut.
+// What the shortcut gets: one link per file, ready for "Get Contents of URL" → "Save to Photo Album".
+// Photos (and anything that needs cookies) are downloaded here and cleaned of hidden info
+// (location, camera, date), then handed over as data: links; plain videos are handed over as
+// their own address, so big files never have to pass through here.
+function sniffType(b) {
+  const a = (i, n) => String.fromCharCode(...b.slice(i, i + n));
+  if (b[0] === 0xff && b[1] === 0xd8) return 'image/jpeg';
+  if (b[0] === 0x89 && a(1, 3) === 'PNG') return 'image/png';
+  if (a(0, 4) === 'GIF8') return 'image/gif';
+  if (a(0, 4) === 'RIFF' && a(8, 4) === 'WEBP') return 'image/webp';
+  if (a(4, 4) === 'ftyp') return /^(heic|heix|mif1|avif)/.test(a(8, 4)) ? 'image/heic' : 'video/mp4';
+  return '';
+}
+
+async function deliver(items, Req, Img, DataCls) {
+  const out = [];
+  for (const it of items) {
+    if (it.kind === 'video' && !it.cookie) { out.push(it.url); continue; }
+    const r = new Req(it.url);
+    r.headers = { 'User-Agent': it.ua, ...(it.referer ? { Referer: it.referer } : {}), ...(it.cookie ? { Cookie: it.cookie } : {}) };
+    r.timeoutInterval = 60;
+    let data = await r.load();
+    if (!data || (r.response && r.response.statusCode >= 400)) throw new Error('Couldn’t download one of the files (the site said ' + (r.response && r.response.statusCode) + ')');
+    let bytes = data.getBytes();
+    let type = sniffType(bytes);
+    if (it.kind !== 'video' && type.startsWith('image/')) {
+      const clean = globalThis.QISMeta.strip(bytes);
+      if (clean && clean.changed) { data = DataCls.fromBytes(Array.from(clean.bytes)); }
+      else if (!clean && type !== 'image/gif') { data = DataCls.fromJPEG(Img.fromData(data)); type = 'image/jpeg'; } // HEIC/AVIF etc: a fresh JPEG has no hidden info
+    }
+    out.push(`data:${type || (it.kind === 'video' ? 'video/mp4' : 'image/jpeg')};base64,${data.toBase64String()}`);
+  }
+  return out;
+}
+
+// Scriptable: run with the shortcut's input, hand the files back to the shortcut.
 async function main(args) {
   const core = makeCore(Request);
   const input = (args && (args.shortcutParameter || args.urls?.length && args.urls || args.plainTexts?.length && args.plainTexts)) || Pasteboard.pasteString();
-  let items;
-  try {
-    items = await core.find(input);
-  } catch (e) {
-    items = [{ error: String((e && e.message) || e) }];
+  const fromShortcut = typeof config !== 'undefined' && config.runsWithSiri;
+  let items, err;
+  try { items = await core.find(input); } catch (e) { err = String((e && e.message) || e); }
+  if (fromShortcut) {
+    if (err) throw new Error(err); // the shortcut shows this message
+    Script.setShortcutOutput(await deliver(items, Request, Image, Data));
+    Script.complete();
+    return;
   }
-  Script.setShortcutOutput(items);
-  // Tapped in the Scriptable app (not run by the shortcut): show what it found.
-  // (the shortcut runs scripts "with Siri"; anything else is a tap in Scriptable)
-  if (typeof config === 'undefined' || !config.runsWithSiri) {
-    const a = new Alert();
-    if (items[0] && items[0].error) {
-      a.title = 'Crave Saver';
-      a.message = items[0].error;
-    } else {
-      const count = (k) => items.filter((i) => i.kind === k).length;
-      const parts = [['photo', 'photo'], ['video', 'video'], ['gif', 'GIF']].map(([k, w]) => [count(k), w]).filter(([n]) => n)
-        .map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`);
-      a.title = 'Crave Saver works ✓';
-      a.message = `Found ${parts.join(' and ')} at:\n${core.linkFrom(input)}\n\nRun the Crave Saver shortcut to save them to Photos.`;
-    }
-    a.addAction('OK');
-    await a.present();
+  // Tapped in the Scriptable app: show what it found.
+  const a = new Alert();
+  if (err) { a.title = 'Crave Saver'; a.message = err; }
+  else {
+    const count = (k) => items.filter((i) => i.kind === k).length;
+    const parts = [['photo', 'photo'], ['video', 'video'], ['gif', 'GIF']].map(([k, w]) => [count(k), w]).filter(([n]) => n)
+      .map(([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`);
+    a.title = 'Crave Saver works ✓';
+    a.message = `Found ${parts.join(' and ')} at:\n${core.linkFrom(input)}\n\nRun the Crave Saver shortcut to save them to Photos.`;
   }
+  a.addAction('OK');
+  await a.present();
   Script.complete();
 }
 
-module.exports = { main, makeCore, CRAVE_SAVER };
+module.exports = { main, makeCore, deliver, sniffType, CRAVE_SAVER };

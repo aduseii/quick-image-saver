@@ -23,29 +23,17 @@ Not possible on iPhone: Instagram **stories** and **private accounts** (they nee
 
 The loader downloads the latest Crave Saver code from this repository every time it runs, so it updates itself, and keeps a copy for when you're offline.
 
-### 2. The shortcut
-Open **Shortcuts**, tap **+**, name it **Crave Saver**, then add these actions in order (use the search bar at the bottom to find each one):
+### 2. The shortcut (4 actions)
+Open **Shortcuts**, tap **+**, name it **Crave Saver**, and add (search bar at the bottom):
 
-1. **Run Script** (Scriptable). Script: **Crave Saver**. Parameter: **Shortcut Input**. Turn **Run In App** off.
-2. **Repeat with Each** item in **Script Result**. Inside the repeat:
-   1. **If** — tap the first box, pick **Repeat Item**, tap it again, set **Type** to **Dictionary** and **Key** to `error`. Condition: **has any value**.
-      - inside: **Show Alert** with the same Repeat Item (Key `error`), then **Stop This Shortcut**.
-      - **End If**.
-   2. **Get Contents of URL** — URL: **Repeat Item**, Type **Dictionary**, Key `url`. Tap **Show More** → **Headers**, add three:
-      - `User-Agent` = Repeat Item, Key `ua`
-      - `Referer` = Repeat Item, Key `referer`
-      - `Cookie` = Repeat Item, Key `cookie`
-   3. **If** Repeat Item (Key `kind`) **is** `photo`:
-      - **Convert Image** — Contents of URL to **JPEG**, Quality **Best**, and turn **Preserve Metadata** **off** (this is what removes the location, camera and date).
-      - **Save to Photo Album** — Converted Image.
-   4. **Otherwise**:
-      - **Save to Photo Album** — Contents of URL (videos and moving GIFs).
-   5. **End If**.
-3. **End Repeat**. Optionally add **Show Notification** "Saved to Photos ✓" after it.
+1. **Run Script** (Scriptable) — script **Crave Saver**, **Input Type: URLs** → **Add New Item** → **Shortcut Input**. **Allow Long Running** on, **Show When Run** and **Open When Run** off.
+2. **Repeat with Each** item in **Script Result**.
+3. Inside the repeat: **Get Contents of URL** — URL: **Repeat Item** (nothing else to set).
+4. Inside the repeat: **Save to Photo Album** — **Contents of URL**.
 
-Then tap the **ⓘ** (or the shortcut's name → **Details**):
-- turn on **Show in Share Sheet**, and set what it receives to **URLs, Safari web pages and Text**;
-- set **If there's no input** to **Use Clipboard** (so you can also copy a link and run it from the Shortcuts app or the Home Screen).
+The script does the rest itself: it downloads every photo, removes its hidden info (location, camera, date) and hands each file to the shortcut ready to save.
+
+Then tap the shortcut's name → **Details**: turn on **Show in Share Sheet**, and set **If there's no input** to **Use Clipboard**.
 
 ## Use it
 - In Instagram, X or TikTok: **Share** → **Copy link** → run **Crave Saver** from Shortcuts, a Home Screen icon or the Back Tap. Or **Share** → **More** → **Crave Saver** where the app shows the share sheet.
