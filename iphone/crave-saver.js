@@ -1567,7 +1567,9 @@ async function deliver(items, Req, Img, DataCls) {
 async function main(args) {
   const core = makeCore(Request);
   const input = (args && (args.shortcutParameter || args.urls?.length && args.urls || args.plainTexts?.length && args.plainTexts)) || Pasteboard.pasteString();
-  const fromShortcut = typeof config !== 'undefined' && config.runsWithSiri;
+  // Run by the shortcut (as a saved script or pasted into it): hand files back. Tapped in Scriptable: show a message.
+  const given = args && (args.shortcutParameter != null || (args.urls && args.urls.length) || (args.plainTexts && args.plainTexts.length));
+  const fromShortcut = !!given || (typeof config !== 'undefined' && (config.runsWithSiri || config.runsInActionExtension));
   let items, err;
   try { items = await core.find(input); } catch (e) { err = String((e && e.message) || e); }
   if (fromShortcut) {
