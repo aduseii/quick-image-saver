@@ -33,7 +33,7 @@ function makeCore(Req) {
     r.method = opts.method || 'GET';
     r.headers = Object.assign({ 'User-Agent': opts.ua || IPHONE_UA, 'Accept-Language': 'en-US,en;q=0.9' }, opts.headers || {});
     if (opts.body) r.body = opts.body;
-    r.timeoutInterval = opts.timeout || 20;
+    r.timeoutInterval = opts.timeout || 12;
     const text = await r.loadString();
     const res = r.response || {};
     return { text, status: res.statusCode || 0, cookies: res.cookies || [], url: res.url || url };
@@ -265,7 +265,8 @@ async function main(args) {
   }
   Script.setShortcutOutput(items);
   // Tapped in the Scriptable app (not run by the shortcut): show what it found.
-  if (typeof config !== 'undefined' && config.runsInApp) {
+  // (the shortcut runs scripts "with Siri"; anything else is a tap in Scriptable)
+  if (typeof config === 'undefined' || !config.runsWithSiri) {
     const a = new Alert();
     if (items[0] && items[0].error) {
       a.title = 'Crave Saver';
