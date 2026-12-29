@@ -72,9 +72,12 @@ async function convert(url, opts) {
     const bytes = c && c.changed ? c.bytes : buf;
     return { ok: true, rename: true, removed: c ? c.removed : [], blobUrl: URL.createObjectURL(new Blob([bytes], { type })) };
   }
-  const toJpg = opts.convert && CONVERTIBLE.has(type) && !(SKIP_ANIMATED && (await isAnimated(buf, type)));
+  // AVIF and HEIC can only be cleaned by turning them into a JPG, so that happens whenever
+  // hidden info is being removed, even with JPG converting switched off.
+  const isoImage = type === "image/avif" || type === "image/heic" || type === "image/heif";
+  const toJpg = CONVERTIBLE.has(type) && (opts.convert || (opts.strip && isoImage)) && !(SKIP_ANIMATED && (await isAnimated(buf, type)));
   if (!toJpg) {
-    // Keep the picture as it is; only take the hidden info out (JPG, PNG, WebP incl. moving ones).
+    // Keep the picture as it is; only take the hidden info out (JPG, PNG, WebP, GIF, moving ones too).
     const c = cleaned();
     if (c && c.changed) {
       return { ok: true, rename: false, removed: c.removed, blobUrl: URL.createObjectURL(new Blob([c.bytes], { type: c.type })) };

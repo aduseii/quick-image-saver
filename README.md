@@ -166,6 +166,19 @@ This used to be its own extension, Auto JPG; it's now built in. The Windows 11 P
 
 Not converted: camera RAW files and JPEG XL, which browsers can't read.
 
+### Hidden photo info is removed from every photo
+
+Photos can carry hidden details: the **GPS location** where they were taken, the phone or camera model, the date and time, editing software, author names, captions and small preview copies. Anyone who gets the file can read them. So **every photo you download** (with Quick Image Saver, the browser or another extension) has that taken out:
+
+- **JPG, PNG, WebP and GIF** (moving ones too): EXIF (location, camera, date, serial numbers, preview copies), XMP, IPTC (captions, author, place), comments, text chunks and extra data stuck on after the picture are removed. The picture isn't re-saved, so no quality is lost; frames and looping stay. Kept: the colour profile and the rotation tag, so a sideways phone photo still shows upright.
+- **AVIF and HEIC/HEIF** (iPhone photos) can only be cleaned by turning them into a JPG, so they always become clean JPGs, even with JPG converting switched off.
+- Pictures converted to JPG never carry any hidden info.
+- The cleaned file keeps its name and replaces the original only once it has fully saved.
+- **Saved somewhere else with *Save image as*:** the browser may only write outside Downloads by asking, so a Save window opens for the cleaned copy. Pick the same file and choose **Yes** to replace it. If you close the window instead, the original is kept as it was.
+- Switch it off in the popup: **Auto JPG & privacy → Remove hidden photo info**.
+
+Not cleaned: moving AVIFs (rare), BMP files (they can't hold this info), TIFF, camera RAW and JPEG XL files (browsers can't read them), and videos.
+
 ## How it gets the full-quality version
 
 Pages usually show a smaller copy of an image. When you save, the extension gathers every copy it can find or work out, **measures the real size of each** (reading only the start of each file) and downloads **the one with the most pixels**. If two are the same size, it takes the heavier, less compressed file. Where it looks:
@@ -201,7 +214,8 @@ src/ttvideo.js     reads TikTok data: finds every copy of each video and picks t
 src/tt-main.js     TikTok helper: notes the videos in the data TikTok loads, answers which file a video is
 src/mp4mux.js      reads and writes MP4 files; joins separate picture + sound streams (lossless)
 src/storyburn.js   puts the story header (picture, username, time) on every frame of a video
-src/autojpg.js     Auto JPG: spots WebP/AVIF/HEIC/GIF downloads and swaps in a JPG
+src/autojpg.js     Auto JPG: spots WebP/AVIF/HEIC/GIF downloads and swaps in a JPG; swaps in cleaned photos
+src/stripmeta.js   removes hidden photo info (location, camera, date) from JPG, PNG, WebP and GIF without re-saving
 src/jpg-offscreen.js  Auto JPG: does the converting (in the hidden helper page)
 lib/heic-to.js     HEIC decoder (heic-to 1.6.7 / libheif, LGPL-3.0, see lib/)
 offscreen/         hidden helper page that picks the sharpest copy and joins it

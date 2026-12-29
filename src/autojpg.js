@@ -55,8 +55,8 @@ const AJ = (() => {
 
   // Files that say they're a JPG or PNG, and files with no stated type: sites often
   // label an AVIF or WebP that way, so these get a quick look at their first bytes.
-  const CLAIMED_EXT = new Set(['jpg', 'jpeg', 'jpe', 'jfif', 'png']);
-  const CLAIMED_MIME = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png']);
+  const CLAIMED_EXT = new Set(['jpg', 'jpeg', 'jpe', 'jfif', 'jif', 'pjpeg', 'pjp', 'png', 'apng']);
+  const CLAIMED_MIME = new Set(['image/jpeg', 'image/jpg', 'image/pjpeg', 'image/png', 'image/apng', 'image/x-png']);
   const UNNAMED_MIME = new Set(['', 'application/octet-stream', 'binary/octet-stream',
     'application/binary', 'application/x-binary', 'application/unknown']);
   const UNNAMED_EXT = new Set(['', 'bin', 'dat', 'tmp', 'php', 'asp', 'aspx', 'ashx', 'jsp', 'cgi', 'image', 'img']);
@@ -76,7 +76,8 @@ const AJ = (() => {
     const s = await chrome.storage.sync.get({ convertJpg: true, stripMeta: true });
     return { convertJpg: !!s.convertJpg, stripMeta: !!s.stripMeta };
   }
-  const STRIPPABLE = new Set(['image/jpeg', 'image/png', 'image/webp']);
+  // Every picture type that can carry hidden info and that this can clean.
+  const STRIPPABLE = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/heic', 'image/heif']);
 
   const missed = new Set(); // news that came in while a download was being looked at
 
@@ -177,16 +178,28 @@ const AJ = (() => {
     const newName = result.rename ? toJpgName(name) : name;
     const sameName = newName.toLowerCase() === name.toLowerCase();
 
-    if (sameName && relative == null) {
-      // Saved outside Downloads with "Save as": the browser can only write there by asking again,
-      // which could replace the file the wrong way round. Leave it as the person saved it.
-      console.log('Auto JPG: left as saved (outside Downloads)', name);
-      return;
-    }
     ownJpgs.add(result.blobUrl);
     setTimeout(() => ownJpgs.delete(result.blobUrl), 120000);
     if (result.removed && result.removed.length) console.log('Auto JPG: removed from', name, '-', result.removed.join(', '));
 
+    if (relative == null) {
+      // Saved outside Downloads with "Save as": the browser can only write there by asking
+      // where, so a Save window opens for the cleaned copy (choose the same file to replace it).
+      // The original is only removed once the new copy has saved somewhere else; if the window
+      // is cancelled, the original stays as it was.
+      const id = await chrome.downloads.download({ url: result.blobUrl, filename: newName, conflictAction: 'uniquify', saveAs: true });
+      pendingBlobs.set(id, result.blobUrl);
+      if ((await finished(id, 600000)) !== 'complete') {
+        chrome.downloads.erase({ id }).catch(() => {}); // no "Cancelled" line left in the list
+        console.log('Auto JPG: Save window closed, kept original', name);
+        return;
+      }
+      const [d] = await chrome.downloads.search({ id });
+      const samePath = d && d.filename && d.filename.toLowerCase() === item.filename.toLowerCase();
+      if (samePath) await chrome.downloads.erase({ id: item.id }).catch(() => {}); // replaced in place
+      else await removeOriginal(item.id);
+      return;
+    }
     if (sameName) {
       // Write the cleaned copy over the original. The original is only replaced once the
       // new file has fully saved, so nothing is lost if the save fails.
@@ -198,22 +211,22 @@ const AJ = (() => {
     }
     const id = await chrome.downloads.download({
       url: result.blobUrl,
-      filename: relative != null ? toJpgName(relative) : newName,
+      filename: toJpgName(relative),
       conflictAction: 'uniquify',
-      saveAs: relative == null // saved outside Downloads with "Save as": ask where the JPG goes
+      saveAs: false
     });
     pendingBlobs.set(id, result.blobUrl); // freed once the JPG has finished saving
-    await removeOriginal(item.id);
+    if ((await finished(id)) === 'complete') await removeOriginal(item.id);
   }
 
-  // Wait until a download completes or fails (up to 2 minutes).
-  function finished(id) {
+  // Wait until a download completes or fails (up to 2 minutes, or longer for a Save window).
+  function finished(id, ms = 120000) {
     return new Promise((resolve) => {
       let timer = 0;
       const done = (state) => { chrome.downloads.onChanged.removeListener(on); clearTimeout(timer); resolve(state); };
       const on = (d) => { if (d.id === id && d.state && d.state.current !== 'in_progress') done(d.state.current); };
       chrome.downloads.onChanged.addListener(on);
-      timer = setTimeout(() => done('timeout'), 120000);
+      timer = setTimeout(() => done('timeout'), ms);
       chrome.downloads.search({ id }).then(([d]) => { if (d && d.state !== 'in_progress') done(d.state); }).catch(() => {});
     });
   }

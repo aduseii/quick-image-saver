@@ -62,6 +62,21 @@ test('WebP: removes EXIF and XMP, keeps the rotation and fixes the sizes', () =>
 });
 
 test('other files and broken files are never touched', () => {
-  assert.equal(strip(B('GIF89a', [0, 0, 0, 0, 0, 0])), null);
+  assert.equal(strip(B('BM', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])), null);
   assert.equal(strip(B([0xff, 0xd8, 0xff, 0xe1, 0xff, 0xff, 1, 2])), null);
+});
+
+test('GIF: removes comments and XMP, keeps every frame and the loop', () => {
+  const frame = B([0x21, 0xf9, 4, 0, 10, 0, 0, 0], [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0], [2, 2, 0x4c, 0x01, 0]);
+  const gif = B('GIF89a', [1, 0, 1, 0, 0x80, 0, 0], [0, 0, 0, 255, 255, 255],
+    [0x21, 0xff, 11], 'NETSCAPE2.0', [3, 1, 0, 0, 0],
+    [0x21, 0xfe, 12], 'East Legon!!', [0],
+    frame, frame,
+    [0x21, 0xff, 11], 'XMP DataXMP', [7], '<Accra>', [0], ';');
+  const r = strip(gif);
+  assert.equal(r.changed, true);
+  for (const s of ['Legon', 'Accra', 'XMP']) assert.equal(has(r.bytes, s), false, s);
+  assert.equal(has(r.bytes, 'NETSCAPE2.0'), true); // keeps looping
+  assert.equal(Buffer.from(r.bytes).indexOf(Buffer.from(frame)) > 0, true);
+  assert.equal(strip(r.bytes).changed, false);
 });

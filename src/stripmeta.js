@@ -1,5 +1,5 @@
 /*
- * Quick Image Saver — removes hidden photo info (metadata) from JPG, PNG and WebP files.
+ * Quick Image Saver — removes hidden photo info (metadata) from JPG, PNG, WebP and GIF files.
  *
  * Photos can carry hidden info: GPS location, camera and phone model, serial
  * numbers, the date and time taken, the editing software, author names, captions,
@@ -240,12 +240,60 @@
     return { type: 'image/webp', changed: true, bytes: concat([head, body]), removed: [...removed] };
   }
 
+  // ---------------- GIF ----------------
+  // Comments and app data blocks (XMP etc.) go; frames, timing, loop and colour profile stay.
+  const GIF_KEEP_APPS = new Set(['NETSCAPE2.0', 'ANIMEXTS1.0', 'ICCRGBG1012']);
+  function stripGif(b) {
+    if (b.length < 13) return null;
+    const removed = new Set();
+    const keep = [];
+    let i = 13;
+    if (b[10] & 0x80) i += 3 * (1 << ((b[10] & 7) + 1)); // global colour table
+    if (i > b.length) return null;
+    keep.push(b.subarray(0, i));
+    const subBlocksEnd = (j) => { // j points at the first sub-block size byte
+      while (j < b.length && b[j] !== 0) j += b[j] + 1;
+      return j < b.length ? j + 1 : -1;
+    };
+    let ended = false;
+    while (i < b.length) {
+      const t = b[i];
+      if (t === 0x3b) { keep.push(b.subarray(i, i + 1)); i++; ended = true; break; }
+      if (t === 0x2c) { // a frame
+        let j = i + 10;
+        if (j > b.length) return null;
+        if (b[i + 9] & 0x80) j += 3 * (1 << ((b[i + 9] & 7) + 1));
+        const end = subBlocksEnd(j + 1);
+        if (end < 0) return null;
+        keep.push(b.subarray(i, end));
+        i = end;
+      } else if (t === 0x21) { // an extension
+        const label = b[i + 1];
+        const end = subBlocksEnd(i + 2);
+        if (end < 0) return null;
+        let drop = false;
+        if (label === 0xfe) { drop = true; removed.add('comment'); }
+        else if (label === 0xff) {
+          const app = b[i + 2] === 11 ? ascii(b, i + 3, 11) : '';
+          if (!GIF_KEEP_APPS.has(app)) { drop = true; removed.add(app.startsWith('XMP') ? 'XMP' : 'extra info'); }
+        }
+        if (!drop) keep.push(b.subarray(i, end));
+        i = end;
+      } else return null; // not a layout we understand: leave it alone
+    }
+    if (!ended) return null;
+    if (i < b.length) removed.add('extra data after the picture');
+    if (!removed.size) return { type: 'image/gif', changed: false, bytes: b, removed: [] };
+    return { type: 'image/gif', changed: true, bytes: concat(keep), removed: [...removed] };
+  }
+
   function strip(input) {
     const b = input instanceof Uint8Array ? input : new Uint8Array(input);
     try {
       if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return stripJpeg(b);
       if (b.length > 8 && b[0] === 0x89 && ascii(b, 1, 3) === 'PNG') return stripPng(b);
       if (ascii(b, 0, 4) === 'RIFF' && ascii(b, 8, 4) === 'WEBP') return stripWebp(b);
+      if (ascii(b, 0, 4) === 'GIF8') return stripGif(b);
     } catch (e) {
       return null; // never damage a file: if anything is odd, it's left as it is
     }
