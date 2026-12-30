@@ -886,6 +886,27 @@
     });
   }
 
+  // The page's other pictures, so the background can look for a bigger copy of this
+  // photo among them.
+  async function otherPictures(found, candidates) {
+    if (isGifTarget(found)) return null;
+    try {
+      const mine = new Set(candidates.map((c) => c.url));
+      const others = [];
+      for (const it of (await collectMedia('pictures')).items) {
+        if (it.kind !== 'image') continue;
+        if (it.candidates.some((c) => mine.has(c.url))) { // this very photo: take over its other addresses
+          for (const c of it.candidates) if (!mine.has(c.url)) { mine.add(c.url); candidates.push({ url: c.url, verify: true }); }
+        } else others.push({ thumb: it.thumb, w: it.w, h: it.h, candidates: it.candidates });
+      }
+      (await withLargestIg(others.map((o) => o.candidates))).forEach((c, n) => { others[n].candidates = c; });
+      const el = found.kind === 'img' ? found.el : null;
+      const real = candidates.filter((c) => !c.verify).pop() || candidates[0];
+      const seenAs = el && /^https?:/i.test(el.currentSrc) ? el.currentSrc : real && real.url;
+      return { shown: { url: seenAs, w: el ? el.naturalWidth : 0, h: el ? el.naturalHeight : 0 }, others };
+    } catch (e) { return null; } // never let the search stop a save
+  }
+
   async function save(found) {
     if (!alive()) {
       toast('Quick Image Saver was updated — <b>refresh this page</b> to keep saving.', true);
@@ -898,6 +919,7 @@
       let candidates;
       let name = null;
       let video = null;
+      let page = null;
       if (found.kind === 'video') {
         const req = await videoRequest(found.el);
         candidates = req.candidates;
@@ -906,6 +928,7 @@
       } else {
         candidates = await portable(candidatesFor(found), found.kind === 'img' ? found.el : null);
         [candidates] = await withLargestIg([candidates], found.el);
+        page = await otherPictures(found, candidates);
       }
       if (!candidates.length && !(video && (video.dash || video.tiktok))) throw new Error('No image address found');
       if (video && (video.dash || video.tiktok)) {
@@ -921,7 +944,7 @@
         return chrome.runtime.sendMessage(msg);
       });
       const res = await send({
-        type: 'save', candidates, pageUrl: location.href, name, video, kind: found.kind === 'video' ? 'video' : 'image'
+        type: 'save', candidates, pageUrl: location.href, name, video, kind: found.kind === 'video' ? 'video' : 'image', ...page
       });
       clearTimeout(slowTimer);
       if (res && res.ok) {
@@ -1284,8 +1307,11 @@
     }
   }
 
-  // quick: pictures only, while running down the page (see sweepPage)
-  async function collectMedia(quick) {
+  // mode true: pictures only, while running down the page (see sweepPage)
+  // mode 'pictures': every picture but no videos, for the save button
+  async function collectMedia(mode) {
+    const quick = mode === true;
+    const videos = !mode;
     const items = [];
     const seen = new Map(); // any address of an item -> the item
     const add = (it, keys) => {
@@ -1318,13 +1344,13 @@
       candidates: r.url ? [{ url: r.url, verify: false }] : [],
       video: { url: r.url || '', w: r.width || 0, h: r.height || 0, dash: r.dash || '', ...(r.copies ? { tiktok: r.copies } : {}) }
     }, ['v:' + (r.name || r.url)]);
-    if (!quick && window.top === window && (IG || XSITE || TTSITE)) {
+    if (videos && window.top === window && (IG || XSITE || TTSITE)) {
       const res = await (IG ? igAsk : XSITE ? xAsk : ttAsk)({ list: true });
       if (res && Array.isArray(res.list)) res.list.forEach(addVideo);
       else note = 'refresh'; // this tab was open before the extension updated
     }
     let asked = 0;
-    for (const v of quick ? [] : document.querySelectorAll('video')) {
+    for (const v of videos ? document.querySelectorAll('video') : []) {
       const direct = directVideoSrc(v);
       const poster = R.abs(v.getAttribute('poster'), document.baseURI) || '';
       const size = { width: v.videoWidth || 0, height: v.videoHeight || 0, thumb: poster, duration: Number.isFinite(v.duration) ? v.duration : 0 };
@@ -1353,7 +1379,7 @@
         if (waiting && (w < 40 || h < 40)) { w = 0; h = 0; }
         let cands = R.candidatesForImg(el, document.baseURI).filter((c) => !waiting || !/^data:/i.test(c.url));
         if (cands.some((c) => c.url.startsWith('blob:'))) {
-          if (quick) continue;
+          if (!videos) continue;
           if (++blobs > 25) continue;
           cands = await portable(cands, el);
         }
@@ -1391,7 +1417,7 @@
         if (u && /^https?:/i.test(u)) addPicture(R.candidatesForUrl(u, document.baseURI), { thumb: u, linked: true });
       }
     }
-    if (quick) return { items };
+    if (!videos) return { items };
     const pics = items.filter((i) => i.kind === 'image');
     (await withLargestIg(pics.map((i) => i.candidates))).forEach((c, n) => { pics[n].candidates = c; });
     return { items, note, host: location.hostname, url: location.href, title: document.title };

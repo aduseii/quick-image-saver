@@ -6,11 +6,12 @@
  */
 'use strict';
 
-importScripts('resolve.js', 'xvideo.js', 'ttvideo.js', 'imagesize.js');
+importScripts('resolve.js', 'xvideo.js', 'ttvideo.js', 'imagesize.js', 'samephoto.js');
 const QIS = globalThis.QIS;
 const QISX = globalThis.QISX;
 const QISTT = globalThis.QISTT;
 const QISSIZE = globalThis.QISSIZE;
+const QISSAME = globalThis.QISSAME;
 
 const DEFAULTS = { hoverButton: true, altClick: true, buttonPosition: 'outside', folder: '', perSite: false, autoUpdate: true, convertJpg: true, stripMeta: true };
 
@@ -186,6 +187,35 @@ async function chooseInOrder(candidates) {
     if (!c.verify && p.networkError) return { url: c.url, type: '', sourceUrl: c.url };
   }
   return fallback;
+}
+
+// The same photo is often on the page a second time, bigger and under an unrelated
+// address: a hidden full-screen viewer, a background, the link-preview picture.
+// Compare the picture being saved with the page's others and add the addresses of
+// every copy that shows the same photo; choose() then measures them all.
+async function withOtherCopies(candidates, shown, others) {
+  if (!shown || !shown.url || !Array.isArray(others) || !others.length) return candidates;
+  const queue = QISSAME.worthComparing(shown, others, QIS.isGifUrl, 60);
+  if (!queue.length) return candidates;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 8000); // whatever was found by then counts
+  const extra = [];
+  try {
+    const mine = await QISSAME.dotsOf(shown.url, ctl.signal);
+    await Promise.all(Array.from({ length: 8 }, async () => {
+      while (queue.length && !ctl.signal.aborted) {
+        const o = queue.shift();
+        try {
+          if (QISSAME.samePhoto(mine, await QISSAME.dotsOf(o.thumb, ctl.signal))) extra.push(...o.candidates);
+        } catch (e) { /* can't compare this one */ }
+      }
+    }));
+  } catch (e) { /* can't read the picture itself: save it the usual way */ } finally {
+    clearTimeout(timer);
+  }
+  const out = [...candidates];
+  for (const c of extra) if (!out.some((x) => x.url === c.url)) out.push({ url: c.url, verify: true });
+  return out.slice(0, 40);
 }
 
 // ---------- file names ----------
@@ -545,7 +575,7 @@ async function handleSave(msg, sender) {
     const pageUrl = msg.pageUrl || (sender.tab && sender.tab.url) || '';
     const res = msg.kind === 'video' && msg.video
       ? await saveVideo(msg, settings, pageUrl)
-      : await saveOne(msg.candidates, pageUrl, settings, null, { name: msg.name, kind: msg.kind });
+      : await saveOne(await withOtherCopies(msg.candidates, msg.shown, msg.others), pageUrl, settings, null, { name: msg.name, kind: msg.kind });
     if (res.ok) bumpCount(1);
     return res;
   } catch (e) {

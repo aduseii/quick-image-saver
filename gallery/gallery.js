@@ -164,37 +164,8 @@ async function scrollForMore() {
 // 16 x 16 dots and compared: same dots, same shape, different size = same photo.
 // Only the biggest stays, and it takes over the others' addresses, so saving can
 // still choose among all of them. Same-size lookalikes (burst photos) are kept apart.
-const DOTS = 16;
+const { dotsOf, samePhoto } = QISSAME; // src/samephoto.js
 let hiddenCopies = 0;
-
-async function dotsOf(it) {
-  const blob = await (await fetch(it.thumb, { credentials: 'include' })).blob();
-  const bmp = await createImageBitmap(blob);
-  const { width: w, height: h } = bmp;
-  bmp.close();
-  // shrinking in two steps keeps big and small copies comparable
-  const mid = await createImageBitmap(blob, { resizeWidth: 128, resizeHeight: 128, resizeQuality: 'high' });
-  const small = await createImageBitmap(mid, { resizeWidth: DOTS, resizeHeight: DOTS, resizeQuality: 'high' });
-  const g = new OffscreenCanvas(DOTS, DOTS).getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, DOTS, DOTS);
-  g.drawImage(small, 0, 0);
-  mid.close(); small.close();
-  const px = g.getImageData(0, 0, DOTS, DOTS).data;
-  let lo = 255; let hi = 0;
-  for (let i = 0; i < px.length; i += 4) { lo = Math.min(lo, px[i + 1]); hi = Math.max(hi, px[i + 1]); }
-  return { px, w, h, flat: hi - lo < 24 }; // plain colours say nothing about being the same photo
-}
-
-function samePhoto(a, b) {
-  if (a.flat || b.flat || Math.abs((a.w / a.h) / (b.w / b.h) - 1) > 0.03) return false;
-  let sum = 0;
-  for (let i = 0; i < a.px.length; i++) {
-    const d = Math.abs(a.px[i] - b.px[i]);
-    if (d > 26) return false;
-    sum += d;
-  }
-  return sum / (a.px.length * 0.75) < 4;
-}
 
 let compared = Promise.resolve();
 function hideSmallerCopies() {
@@ -206,7 +177,7 @@ function hideSmallerCopies() {
       while (queue.length) {
         const it = queue.shift();
         it.dotsTried = true;
-        try { it.dots = await dotsOf(it); if (!it.w) { it.w = it.dots.w; it.h = it.dots.h; refreshTile(it); } } catch (e) { /* can't compare this one */ }
+        try { it.dots = await dotsOf(it.thumb); if (!it.w) { it.w = it.dots.w; it.h = it.dots.h; refreshTile(it); } } catch (e) { /* can't compare this one */ }
       }
     }));
     if (list !== items) return; // looked again meanwhile

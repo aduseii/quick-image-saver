@@ -183,6 +183,7 @@ Not cleaned: moving AVIFs (rare), BMP files (they can't hold this info), TIFF, c
 
 Pages usually show a smaller copy of an image. When you save, the extension gathers every copy it can find or work out, **measures the real size of each** (reading only the start of each file) and downloads **the one with the most pixels**. If two are the same size, it takes the heavier, less compressed file. Where it looks:
 
+- **the rest of the page**: a bigger copy of the same photo in a hidden full-screen viewer, a background, a link or the link-preview picture, even under a completely different name. Photos are compared by what they show, so a lookalike shot isn't mixed in
 - the largest size listed in the image's `srcset` / `<picture>` sources
 - a link around the image pointing to the full-size file (galleries, lightboxes), and the real picture behind Google and Bing image results
 - on Instagram: the largest copy in Instagram's own data, not the one sized for your screen
@@ -206,6 +207,7 @@ The message after saving shows the size you got. If a bigger version doesn't exi
 manifest.json      extension definition
 src/resolve.js     finds the highest-quality URL for an image or GIF
 src/imagesize.js   reads a picture's real size from its first bytes, picks the largest copy
+src/samephoto.js   tells whether two files show the same photo, for the gallery and the save button
 src/content.js     hover button, Alt+click, shortcut, toast messages
 src/ig-main.js     Instagram helper: finds the video file for a post/reel/story
 src/xvideo.js      reads X (Twitter) data: finds every video's MP4 copies and picks the sharpest
