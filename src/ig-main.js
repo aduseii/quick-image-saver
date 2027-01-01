@@ -11,12 +11,13 @@
  * The extension's content script talks to it through two DOM events:
  *   "qis:ig-req"  { v, id, code?, pk?, story?, highlight?, duration?, aspect? }
  *                 or { v, id, photos: [addresses], code? } for the largest copy of photos
+ *                 or { v, id, slides: 'count' | 'all', code } for every slide of a post
  *   "qis:ig-res"  { v, id, ack? , result? }
  */
 (() => {
   'use strict';
 
-  const V = 2; // raise this when the helper changes, so open tabs get the new one
+  const V = 3; // raise this when the helper changes, so open tabs get the new one
   if (window.__qisIG === V) return;
   window.__qisIG = V;
 
@@ -26,6 +27,7 @@
 
   const entries = new Map(); // key (pk or "code:XYZ") -> entry, oldest first
   const codeIndex = new Map(); // shortcode -> key
+  const SAFE_HOST = /(^|\.)(cdninstagram\.com|fbcdn\.net|instagram\.com)$/i;
   const noop = () => {};
 
   // ---------- reading Instagram's data ----------
@@ -92,7 +94,7 @@
   const photoKey = (url) => {
     try { return new URL(url, location.href).pathname.split('/').pop().replace(/\.\w+$/, ''); } catch (err) { return ''; }
   };
-  function notePhotos(o) {
+  function photoCopies(o) {
     const list = [];
     const from = (c) => { if (c && typeof (c.url || c.src) === 'string') list.push({ url: c.url || c.src, w: num(c.width || c.config_width), h: num(c.height || c.config_height) }); };
     if (o.image_versions2 && Array.isArray(o.image_versions2.candidates)) o.image_versions2.candidates.forEach(from);
@@ -100,7 +102,18 @@
     if (typeof o.display_url === 'string') { const d = o.dimensions || {}; from({ url: o.display_url, width: d.width, height: d.height }); }
     if (o.hd_profile_pic_url_info) from(o.hd_profile_pic_url_info);
     if (typeof o.profile_pic_url_hd === 'string') from({ url: o.profile_pic_url_hd, width: 320, height: 320 });
-    for (const c of list) {
+    return list;
+  }
+  function largestOf(o) {
+    let best = null;
+    for (const c of photoCopies(o)) {
+      try { if (!SAFE_HOST.test(new URL(c.url, location.href).hostname)) continue; } catch (err) { continue; }
+      if (!best || c.w * c.h > best.w * best.h) best = c;
+    }
+    return best;
+  }
+  function notePhotos(o) {
+    for (const c of photoCopies(o)) {
       const key = photoKey(c.url);
       if (!key) continue;
       const had = photos.get(key);
@@ -126,6 +139,65 @@
       found = find();
     }
     return { photos: found };
+  }
+
+  // Posts with several slides, photos included. shortcode -> { user, code, total, slides }
+  const albums = new Map();
+  const several = new Map(); // shortcode -> does this post have several slides?
+  function noteKind(o) {
+    const code = str(o.code || o.shortcode);
+    if (!code) return;
+    const many = num(o.media_type) === 8 || num(o.carousel_media_count) > 1 || /Sidecar/.test(str(o.__typename)) || !!o.carousel_media || !!o.edge_sidecar_to_children;
+    if (!many && !o.media_type && !o.__typename) return; // can't tell
+    several.delete(code);
+    several.set(code, many);
+    while (several.size > MAX_ENTRIES) several.delete(several.keys().next().value);
+  }
+  function noteAlbum(o, e) {
+    if (!e.code || !e.children || !e.children.length) return;
+    const nodes = Array.isArray(o.carousel_media) ? o.carousel_media : o.edge_sidecar_to_children.edges.map((x) => x && x.node).filter(Boolean);
+    const had = albums.get(e.code);
+    const album = {
+      user: e.user || (had && had.user) || '',
+      code: e.code,
+      total: Math.max(nodes.length, num(o.carousel_media_count)),
+      slides: nodes.map((n, i) => ({ item: e.children[i], photo: largestOf(n) }))
+    };
+    if (had && had.slides.length > album.slides.length) return; // Instagram sometimes sends only the first few
+    albums.delete(e.code);
+    albums.set(e.code, album);
+    while (albums.size > MAX_ENTRIES) albums.delete(albums.keys().next().value);
+  }
+
+  const expired = (url) => { // Instagram's file addresses carry their own end date
+    try { const t = parseInt(new URL(url).searchParams.get('oe'), 16); return t > 0 && t * 1000 < Date.now(); } catch (err) { return false; }
+  };
+
+  function albumFiles(album) {
+    return album.slides.map(({ item, photo }, i) => {
+      const name = `${album.user || 'instagram'}_${album.code}_${i + 1}`;
+      if (isVid(item)) {
+        const b = bestUrl(item);
+        if (b || item.dash) return { kind: 'video', name, url: b ? b.url : '', width: b ? b.w : 0, height: b ? b.h : 0, dash: item.dash || '' };
+      }
+      return { kind: 'image', name, url: photo ? photo.url : '' };
+    });
+  }
+
+  async function slidesOf(req) {
+    const code = str(req.code);
+    let album = albums.get(code);
+    if (req.slides === 'count') {
+      // several: true, false, or null when this post isn't known yet
+      return { count: album ? album.total : 0, several: album ? album.total > 1 : several.has(code) ? several.get(code) : null };
+    }
+    const good = (a) => a && a.slides.length >= a.total && albumFiles(a).every((f) => (f.url || f.dash) && !expired(f.url));
+    if (!good(album)) {
+      await fetchPost(codeToPk(code));
+      album = albums.get(code);
+    }
+    if (!album) return { error: 'Couldn’t find this post’s slides — open the post and try again' };
+    return { files: albumFiles(album), total: album.total };
   }
 
   const isVid = (x) => x.versions.length > 0 || !!x.dash;
@@ -166,12 +238,12 @@
       for (let i = 0; i < node.length; i++) scan(node[i], depth + 1);
       return;
     }
-    if (Array.isArray(node.video_versions) || Array.isArray(node.carousel_media) ||
+    if (Array.isArray(node.video_versions) || Array.isArray(node.carousel_media) || node.edge_sidecar_to_children ||
         (typeof node.video_url === 'string' && node.shortcode)) {
-      try { record(makeEntry(node)); } catch (err) { /* ignore odd shapes */ }
+      try { const e = makeEntry(node); noteAlbum(node, e); record(e); } catch (err) { /* ignore odd shapes */ }
     }
     if (node.image_versions2 || node.display_url || node.display_resources || node.hd_profile_pic_url_info || node.profile_pic_url_hd) {
-      try { notePhotos(node); } catch (err) { /* ignore odd shapes */ }
+      try { noteKind(node); notePhotos(node); } catch (err) { /* ignore odd shapes */ }
     }
     for (const k in node) {
       const v = node[k];
@@ -328,7 +400,6 @@
     return best;
   }
 
-  const SAFE_HOST = /(^|\.)(cdninstagram\.com|fbcdn\.net|instagram\.com)$/i;
   function bestUrl(item) {
     const list = item.versions.slice().sort((a, b) => b.w * b.h - a.w * a.h);
     for (const v of list) {
@@ -371,6 +442,7 @@
     scanPageData();
     if (req.list) return { list: list() };
     if (Array.isArray(req.photos)) return largestPhotos(req);
+    if (req.slides) return slidesOf(req);
     let entry = lookup(req);
     if (!hasVideo(entry)) {
       if (req.highlight) await fetchHighlight(req.highlight);

@@ -67,6 +67,7 @@
     error: '<svg class="i i-error" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
     info: '<svg class="i i-info" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><circle cx="12" cy="6.5" r="1.7" fill="currentColor"/></svg>',
     storyvid: '<svg class="i i-storyvid" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3.5" width="16" height="17" rx="2.6" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.4" cy="7.9" r="1.5" fill="currentColor"/><path d="M11.2 7.9h4.6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M10.2 11.6v5.3l4.6-2.65z" fill="currentColor"/></svg>',
+    slides: '<svg class="i i-slides" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="7.5" width="13" height="13" rx="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 3.8h9.6a2.6 2.6 0 0 1 2.6 2.6V16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M10 10.8v6m0 0-2.4-2.4M10 16.8l2.4-2.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     camera: '<svg class="i i-camera" viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 8.2c0-.9.7-1.6 1.6-1.6h2.2l1.4-2h4.6l1.4 2h2.2c.9 0 1.6.7 1.6 1.6v9.2c0 .9-.7 1.6-1.6 1.6H6.1c-.9 0-1.6-.7-1.6-1.6z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="12.6" r="3.3" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
   };
 
@@ -103,12 +104,19 @@
       .btn[data-state="done"] { background: #16a34a; }
       .btn[data-state="error"] { background: #dc2626; }
       .i { width: 18px; height: 18px; display: none; }
-      .btn[data-state="idle"]:not(.cam):not(.vid) .i-save,
+      .btn[data-state="idle"]:not(.cam):not(.vid):not(.all) .i-save,
+      .btn.all[data-state="idle"] .i-slides,
       .btn.cam[data-state="idle"] .i-camera,
       .btn.vid[data-state="idle"] .i-storyvid,
       .btn[data-state="busy"] .i-busy,
       .btn[data-state="done"] .i-done,
       .btn[data-state="error"] .i-error { display: block; }
+      .count {
+        position: absolute; top: -5px; right: -5px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px;
+        font: 700 10px/16px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; text-align: center;
+        color: #121214; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.4); pointer-events: none;
+      }
+      .count:empty, .btn:not([data-state="idle"]) .count { display: none; }
       .i-busy { animation: spin .7s linear infinite; }
       @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -143,11 +151,15 @@
     <button class="btn vid" type="button" data-state="idle" title="Save this story video with the username on it  (or Alt + Shift + V)" aria-label="Save story video with the username">
       ${ICONS.storyvid}${ICONS.busy}${ICONS.done}${ICONS.error}
     </button>
+    <button class="btn all" type="button" data-state="idle" title="Save all slides of this post" aria-label="Save all slides of this post">
+      ${ICONS.slides}${ICONS.busy}${ICONS.done}${ICONS.error}<span class="count"></span>
+    </button>
     <div class="toast" role="status" aria-live="polite"><span class="dot"></span><span class="msg"></span></div>
   `;
-  const btn = shadow.querySelector('.btn:not(.cam):not(.vid)');
+  const btn = shadow.querySelector('.btn:not(.cam):not(.vid):not(.all)');
   const camBtn = shadow.querySelector('.btn.cam');
   const vidBtn = shadow.querySelector('.btn.vid');
+  const allBtn = shadow.querySelector('.btn.all');
   const toastEl = shadow.querySelector('.toast');
   const toastDot = shadow.querySelector('.dot');
   const toastMsg = shadow.querySelector('.msg');
@@ -489,7 +501,7 @@
         if ('result' in d) done(d.result || null);
       };
       document.addEventListener(resType, onRes);
-      document.dispatchEvent(new CustomEvent(reqType, { detail: JSON.stringify(Object.assign({ v: reqType === 'qis:ig-req' ? 2 : 1, id }, fields)) }));
+      document.dispatchEvent(new CustomEvent(reqType, { detail: JSON.stringify(Object.assign({ v: reqType === 'qis:ig-req' ? 3 : 1, id }, fields)) }));
       if (!acked) return done(null); // helper not on this page
       timer = setTimeout(() => done({ error: `${site} took too long to answer — try again` }), 15000);
     });
@@ -633,6 +645,13 @@
       camBtn.style.top = `${Math.round(c.top - o.top)}px`;
       camBtn.style.left = `${Math.round(c.left - o.left)}px`;
     }
+    const slides = !story && hasSlides(current.el);
+    allBtn.classList.toggle('show', slides);
+    if (slides) {
+      const c = camSpot(spot, 1);
+      allBtn.style.top = `${Math.round(c.top - o.top)}px`;
+      allBtn.style.left = `${Math.round(c.left - o.left)}px`;
+    }
     const storyVid = story && current.kind === 'video';
     vidBtn.classList.toggle('show', storyVid);
     if (storyVid) {
@@ -651,7 +670,8 @@
       const b = el.getBoundingClientRect();
       return x >= b.left - m && x <= b.right + m && y >= b.top - m && y <= b.bottom + m;
     };
-    return near(btn) || (camBtn.classList.contains('show') && near(camBtn)) || (vidBtn.classList.contains('show') && near(vidBtn));
+    return near(btn) || (camBtn.classList.contains('show') && near(camBtn)) || (vidBtn.classList.contains('show') && near(vidBtn)) ||
+      (allBtn.classList.contains('show') && near(allBtn));
   }
 
   function show(found) {
@@ -664,6 +684,7 @@
       const label = isGifTarget(found) ? 'Save GIF' : found.kind === 'video' ? 'Save video' : 'Save full-size image';
       btn.title = `${label}  (or Alt + click)`;
       btn.setAttribute('aria-label', label);
+      checkSlides(found);
     } else {
       current = found;
     }
@@ -678,6 +699,7 @@
       btn.classList.remove('show');
       camBtn.classList.remove('show');
       vidBtn.classList.remove('show');
+      allBtn.classList.remove('show');
       current = null;
       return;
     }
@@ -687,6 +709,7 @@
       btn.classList.remove('show');
       camBtn.classList.remove('show');
       vidBtn.classList.remove('show');
+      allBtn.classList.remove('show');
       current = null;
     }, 140);
   }
@@ -760,6 +783,14 @@
     e.preventDefault();
     e.stopPropagation();
     if (current) storyVideo(current.el);
+  });
+
+  on(allBtn, 'mousedown', (e) => { e.preventDefault(); e.stopPropagation(); });
+  on(allBtn, 'pointerdown', (e) => e.stopPropagation());
+  on(allBtn, 'click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (album && album.code) saveSlides(album.code);
   });
 
   // ---------- Alt + click ----------
@@ -961,6 +992,102 @@
         : esc((err && err.message) || 'Could not save this image');
       toast(msg, true);
       return false;
+    }
+  }
+
+  // ---------- Instagram: every slide of a post ----------
+  let album = null; // the post under the mouse: { el, code, count }
+  const hasSlides = (el) => !!album && album.el === el;
+
+  // Signs on the page that a post has several slides, for posts whose data went by
+  // before the helper was there: the arrows over the photo, or the grid's small icon.
+  function looksLikeSlides(el) {
+    const a = el.closest('a[href]');
+    if (a && POST_LINK.test(a.getAttribute('href') || '')) return !!a.querySelector('svg[aria-label="Carousel"]');
+    let box = el.parentElement;
+    for (let i = 0; box && box !== document.body && i < 16; i++, box = box.parentElement) {
+      if (box.querySelector('button[aria-label="Next"], button[aria-label="Go back"]')) return !box.querySelector('a[href*="/p/"] img');
+      if (box.tagName === 'ARTICLE') break;
+    }
+    return false;
+  }
+
+  async function checkSlides(found) {
+    album = null;
+    if (!IG || onStoryPage() || found.kind === 'bg') return;
+    const el = found.el;
+    const code = postCode(el);
+    if (!code) return;
+    const res = await igAsk({ slides: 'count', code });
+    if (!current || current.el !== el) return;
+    if (!res || res.error) return;
+    const count = res.count || 0;
+    if (!(res.several === null ? looksLikeSlides(el) : res.several)) return;
+    album = { el, code, count };
+    allBtn.querySelector('.count').textContent = count > 1 ? count : '';
+    const label = count > 1 ? `Save all ${count} slides` : 'Save all slides';
+    allBtn.title = label;
+    allBtn.setAttribute('aria-label', label);
+    place();
+  }
+
+  let slidesBusy = false;
+  async function saveSlides(code) {
+    if (slidesBusy) { toast('Still saving the last post’s slides…', false, 'info'); return; }
+    slidesBusy = true;
+    allBtn.dataset.state = 'busy';
+    let state = 'error';
+    try {
+      if (!alive()) throw new Error('context invalidated');
+      toast('Getting the slides…', false, 'wait');
+      const res = await igAsk({ slides: 'all', code });
+      if (!res) throw new Error('Refresh this Instagram page, then try again');
+      if (!res.files) throw new Error(res.error || 'Couldn’t find this post’s slides');
+      const files = res.files;
+      const total = Math.max(files.length, res.total || 0);
+      const missed = [];
+      for (let i = files.length; i < total; i++) missed.push(i + 1);
+      let next = 0;
+      let saved = 0;
+      let stale = false;
+      const progress = () => toast(`Saving slides… <b>${saved} of ${total}</b>`, false, 'wait');
+      progress();
+      const worker = async () => {
+        while (next < files.length && !stale) {
+          const i = next++;
+          const f = files[i];
+          let ok = false;
+          for (let go = 0; go < 2 && !ok && !stale && (f.url || f.dash); go++) {
+            try {
+              const r = await chrome.runtime.sendMessage({
+                type: 'save', kind: f.kind, name: f.name, pageUrl: location.href,
+                candidates: f.url ? [{ url: f.url, verify: false }] : [],
+                video: f.kind === 'video' ? { url: f.url, w: f.width, h: f.height, dash: f.dash } : null
+              });
+              ok = !!(r && r.ok);
+            } catch (e) { stale = !alive(); }
+          }
+          if (ok) { saved++; progress(); } else missed.push(i + 1);
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      if (stale) throw new Error('context invalidated');
+      if (!saved) throw new Error('Couldn’t save these slides — refresh the page and try again');
+      if (missed.length) {
+        missed.sort((a, b) => a - b);
+        toast(`Saved ${saved} of ${total} slides. Missing: <b>${missed.join(', ')}</b>`, true, 'long');
+      } else {
+        state = 'done';
+        toast(`Saved all <b>${total} slides</b>`);
+      }
+    } catch (err) {
+      toast(/context invalidated/i.test(String(err && err.message))
+        ? 'Quick Image Saver was updated — <b>refresh this page</b> to keep saving.'
+        : esc((err && err.message) || 'Couldn’t save the slides'), true);
+    } finally {
+      slidesBusy = false;
+      allBtn.dataset.state = state;
+      setTimeout(() => { if (!slidesBusy) allBtn.dataset.state = 'idle'; }, 1400);
     }
   }
 

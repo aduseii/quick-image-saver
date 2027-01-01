@@ -40,6 +40,7 @@ Version 1.3 gives the extension a fixed ID so the updater can find it, so it's i
 | **Hover button** | Move your mouse over any image, GIF or video, then click the ↓ button that appears just outside it (above its top-right corner). It only appears when the mouse is on the picture itself, not on a menu, header, pop-up or text lying over it, and not on icons, avatars or background patterns. Prefer it somewhere else? Popup → **Button position**: just outside, or any corner. |
 | **Alt + click** | Hold `Alt` and click any image, GIF or video. Works even when it's a link, and won't pause Instagram videos. |
 | **Keyboard** | Point at an image, GIF or video and press `Alt + Shift + S`. |
+| **All slides of an Instagram post** | Move your mouse over the post and click the stacked-squares button next to the save arrow. The number on it is how many slides there are. See below. |
 | **Instagram story screenshot** | On a story, click the camera next to the save arrow, or press `Alt + Shift + D`. See below. |
 | **Instagram story video with username** | On a video story, click the story-video button (next to the camera), or press `Alt + Shift + V`. See below. |
 | **Choose from the page** | Click the toolbar icon, then **Choose images & videos…**, or press `Alt + Shift + A`. See below. |
@@ -66,6 +67,14 @@ Popup → **Choose images & videos…** (or `Alt + Shift + A`) opens a gallery o
 The size under a picture is the copy the page is showing. Saving still gets the full-size original where there is one.
 
 On **Instagram, X and TikTok** the gallery lists every video the site has loaded so far, in its sharpest version. On a TikTok profile that means the whole profile, as far as you've scrolled. YouTube and other sites that only stream aren't covered.
+
+## All slides of an Instagram post
+
+On an Instagram post with several slides, a second button (two stacked squares, with the number of slides) appears next to the save arrow. One click saves every slide, photos and videos together, without swiping through them. It works in the feed, on an opened post and on the thumbnails of a profile.
+
+Each photo is the largest copy Instagram has and each video the sharpest. Files are numbered in the post's order: `travel_kofi_DAbcCarou01_1.jpg`, `travel_kofi_DAbcCarou01_2.mp4`… If a slide can't be saved, the message says which one.
+
+The save arrow still saves just the slide you're on.
 
 ## Instagram story screenshots
 
